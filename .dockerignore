@@ -1,0 +1,15 @@
+venv/
+.pytest_cache/
+__pycache__/
+*.pyc
+frontend/node_modules/
+frontend/dist/
+data/
+backend/data/
+ml_models/saved_models/
+backend/ml_models/saved_models/
+reports/*.md
+.env
+*.db
+*.db-wal
+*.db-shm

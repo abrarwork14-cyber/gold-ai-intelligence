@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-primary: #FFFFFF;
+  --bg-sidebar: #F7F7F7;
+  --bg-card: #FFFFFF;
+  --bg-elevated: #F2F2F2;
+  --border-color: #E5E5E5;
+  --text-primary: #111111;
+  --text-secondary: #666666;
+  --color-bull: #15803D;
+  --color-bear: #B91C1C;
+  --color-warn: #B45309;
+}
+
+html.dark {
+  --bg-primary: #080808;
+  --bg-sidebar: #101010;
+  --bg-card: #151515;
+  --bg-elevated: #1C1C1C;
+  --border-color: #292929;
+  --text-primary: #FFFFFF;
+  --text-secondary: #A0A0A0;
+  --color-bull: #22C55E;
+  --color-bear: #EF4444;
+  --color-warn: #F59E0B;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: 'Inter', 'Geist', 'Manrope', system-ui, -apple-system, sans-serif;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  line-height: 1.45;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp thin scrollbars matching terminal aesthetic */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-primary);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-secondary);
+}

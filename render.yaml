@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: gold-ai-intelligence
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: APP_ENV
+        value: "production"
