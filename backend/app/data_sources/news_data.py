@@ -146,6 +146,51 @@ def _find_duplicate_group_and_conflicts(
     return dup_group, conflict
 
 
+def upsert_news_article(
+    db: Session,
+    headline: str,
+    link: str,
+    summary: str,
+    src_name: str,
+    pub_dt: datetime,
+) -> bool:
+    """Insert and classify a news article if its content hash is not yet stored."""
+    c_hash = compute_content_hash(headline, link)
+    if db.query(NewsArticle.id).filter(NewsArticle.content_hash == c_hash).first():
+        return False
+
+    cls = classify_news_article(headline, summary, src_name)
+    dup_group, is_conflict = _find_duplicate_group_and_conflicts(db, headline, cls["gold_bias"])
+    art = NewsArticle(
+        content_hash=c_hash,
+        headline=headline[:512],
+        summary=summary[:600],
+        source=src_name,
+        source_url=link[:1024],
+        category=cls["category"],
+        claim_type=cls["claim_type"],
+        published_at=pub_dt,
+        affected_instruments=cls["affected_instruments"],
+        important_facts=cls["important_facts"],
+        importance_level=cls["importance_level"],
+        duplicate_group_id=dup_group,
+        is_conflicting=is_conflict,
+    )
+    db.add(art)
+    db.flush()
+    db.add(
+        NewsSentiment(
+            article_id=art.id,
+            gold_bias=cls["gold_bias"],
+            usd_impact=cls["usd_impact"],
+            sentiment_score=cls["sentiment_score"],
+            confidence=cls["confidence"],
+            rationale=cls["rationale"],
+        )
+    )
+    return True
+
+
 def sync_news_feeds(db: Session) -> Dict[str, Any]:
     settings = get_settings()
     added = 0
@@ -166,44 +211,9 @@ def sync_news_feeds(db: Session) -> Dict[str, Any]:
                 if not _is_relevant(headline, summary, feed_info["name"]):
                     continue
 
-                c_hash = compute_content_hash(headline, link)
-                if db.query(NewsArticle.id).filter(NewsArticle.content_hash == c_hash).first():
-                    continue
-
                 pub_dt = _parse_pub_date(entry)
-                cls = classify_news_article(headline, summary, feed_info["name"])
-                dup_group, is_conflict = _find_duplicate_group_and_conflicts(
-                    db, headline, cls["gold_bias"]
-                )
-
-                art = NewsArticle(
-                    content_hash=c_hash,
-                    headline=headline[:512],
-                    summary=summary,
-                    source=feed_info["name"],
-                    source_url=link[:1024],
-                    category=cls["category"],
-                    claim_type=cls["claim_type"],
-                    published_at=pub_dt,
-                    affected_instruments=cls["affected_instruments"],
-                    important_facts=cls["important_facts"],
-                    importance_level=cls["importance_level"],
-                    duplicate_group_id=dup_group,
-                    is_conflicting=is_conflict,
-                )
-                db.add(art)
-                db.flush()
-
-                sent = NewsSentiment(
-                    article_id=art.id,
-                    gold_bias=cls["gold_bias"],
-                    usd_impact=cls["usd_impact"],
-                    sentiment_score=cls["sentiment_score"],
-                    confidence=cls["confidence"],
-                    rationale=cls["rationale"],
-                )
-                db.add(sent)
-                added += 1
+                if upsert_news_article(db, headline, link, summary, feed_info["name"], pub_dt):
+                    added += 1
             db.commit()
         except Exception as exc:
             logger.warning(f"RSS feed error ({feed_info['name']}): {exc}")
@@ -235,9 +245,6 @@ def sync_news_feeds(db: Session) -> Dict[str, Any]:
                 link = (item.get("url") or "").strip()
                 if not headline or not link:
                     continue
-                c_hash = compute_content_hash(headline, link)
-                if db.query(NewsArticle.id).filter(NewsArticle.content_hash == c_hash).first():
-                    continue
                 summary = (item.get("description") or "")[:600]
                 src_name = (item.get("source") or {}).get("name") or "NewsAPI"
                 pub_str = item.get("publishedAt") or ""
@@ -245,39 +252,8 @@ def sync_news_feeds(db: Session) -> Dict[str, Any]:
                     pub_dt = datetime.fromisoformat(pub_str.replace("Z", "+00:00"))
                 except Exception:
                     pub_dt = datetime.now(timezone.utc)
-
-                cls = classify_news_article(headline, summary, src_name)
-                dup_group, is_conflict = _find_duplicate_group_and_conflicts(
-                    db, headline, cls["gold_bias"]
-                )
-                art = NewsArticle(
-                    content_hash=c_hash,
-                    headline=headline[:512],
-                    summary=summary,
-                    source=src_name,
-                    source_url=link[:1024],
-                    category=cls["category"],
-                    claim_type=cls["claim_type"],
-                    published_at=pub_dt,
-                    affected_instruments=cls["affected_instruments"],
-                    important_facts=cls["important_facts"],
-                    importance_level=cls["importance_level"],
-                    duplicate_group_id=dup_group,
-                    is_conflicting=is_conflict,
-                )
-                db.add(art)
-                db.flush()
-                db.add(
-                    NewsSentiment(
-                        article_id=art.id,
-                        gold_bias=cls["gold_bias"],
-                        usd_impact=cls["usd_impact"],
-                        sentiment_score=cls["sentiment_score"],
-                        confidence=cls["confidence"],
-                        rationale=cls["rationale"],
-                    )
-                )
-                added += 1
+                if upsert_news_article(db, headline, link, summary, src_name, pub_dt):
+                    added += 1
             db.commit()
             record_source_status(db, "NewsAPI", "HEALTHY", "delayed")
         except Exception as exc:

@@ -166,12 +166,13 @@ def sync_economic_calendar(db: Session) -> Dict[str, Any]:
             db, "ForexFactory / FairEconomy Public Calendar", "UNAVAILABLE", "unavailable", str(exc)
         )
 
-    # 2. Optional Finnhub Economic Calendar if key configured
+    # 2. Optional Finnhub (Economic Calendar on paid tier, or Free General/Forex News on free tier)
     if settings.FINNHUB_API_KEY:
         try:
             resp = fetch_with_retry(
                 "https://finnhub.io/api/v1/calendar/economic",
                 params={"token": settings.FINNHUB_API_KEY},
+                retries=1,
             )
             data = resp.json().get("economicCalendar", [])
             for item in data[:40]:
@@ -221,7 +222,40 @@ def sync_economic_calendar(db: Session) -> Dict[str, Any]:
             db.commit()
             record_source_status(db, "Finnhub", "HEALTHY", "live")
         except Exception as exc:
-            record_source_status(db, "Finnhub", "UNAVAILABLE", "unavailable", str(exc))
+            # Free Finnhub plans return 403 on economicCalendar; fall back cleanly to free Forex/General News
+            try:
+                from app.data_sources.news_data import _is_relevant, upsert_news_article
+
+                fh_added = 0
+                for cat in ("forex", "general"):
+                    n_resp = fetch_with_retry(
+                        "https://finnhub.io/api/v1/news",
+                        params={"category": cat, "token": settings.FINNHUB_API_KEY},
+                        retries=1,
+                    )
+                    for item in (n_resp.json() or [])[:30]:
+                        headline = (item.get("headline") or "").strip()
+                        link = (item.get("url") or "").strip()
+                        summary = (item.get("summary") or "").strip()
+                        if not headline or not link:
+                            continue
+                        if cat == "general" and not _is_relevant(headline, summary, "Finnhub"):
+                            continue
+                        ts = item.get("datetime")
+                        pub_dt = (
+                            datetime.fromtimestamp(float(ts), tz=timezone.utc)
+                            if ts
+                            else datetime.now(timezone.utc)
+                        )
+                        if upsert_news_article(
+                            db, headline, link, summary, f"Finnhub ({item.get('source') or cat})", pub_dt
+                        ):
+                            fh_added += 1
+                db.commit()
+                record_source_status(db, "Finnhub", "HEALTHY", "live")
+                logger.info(f"Finnhub free news fallback active (+{fh_added} articles).")
+            except Exception as exc2:
+                record_source_status(db, "Finnhub", "UNAVAILABLE", "unavailable", str(exc2 or exc))
 
     # 3. Official US BLS Upcoming CPI, NFP & PPI Schedules (HIGH Impact US Releases)
     fred_prev = _fetch_fred_previous_values()
