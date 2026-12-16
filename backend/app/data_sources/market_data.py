@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from io import StringIO
 from typing import Any, Dict, List, Optional
 import pandas as pd
@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.data_sources.base import fetch_with_retry, record_source_status
-from app.models.entities import MarketPrice
+from app.models.entities import DataSourceStatus, MarketPrice
 from app.utils.logger import logger
 
 INSTRUMENT_CONFIG = [
@@ -381,7 +381,53 @@ def sync_market_data(db: Session) -> Dict[str, Any]:
         )
 
     fred_res = sync_fred_real_yield(db)
-    return {"total_rows": total_rows, "errors": errors, "fred": fred_res}
+    av_res = sync_alpha_vantage_spot(db)
+    return {"total_rows": total_rows, "errors": errors, "fred": fred_res, "alpha_vantage": av_res}
+
+
+def sync_alpha_vantage_spot(db: Session) -> Dict[str, Any]:
+    """Optional supplemental XAU/USD exchange rate check (throttled to <=24 req/day)."""
+    settings = get_settings()
+    if not settings.ALPHA_VANTAGE_API_KEY:
+        return {"status": "not_configured"}
+
+    existing = (
+        db.query(DataSourceStatus)
+        .filter(DataSourceStatus.source_name == "Alpha Vantage")
+        .first()
+    )
+    if existing and existing.status == "HEALTHY" and existing.last_success:
+        last_ok = (
+            existing.last_success.replace(tzinfo=timezone.utc)
+            if existing.last_success.tzinfo is None
+            else existing.last_success
+        )
+        if datetime.now(timezone.utc) - last_ok < timedelta(minutes=65):
+            return {"status": "cached_healthy"}
+
+    try:
+        resp = fetch_with_retry(
+            "https://www.alphavantage.co/query",
+            params={
+                "function": "GLOBAL_QUOTE",
+                "symbol": "GLD",
+                "apikey": settings.ALPHA_VANTAGE_API_KEY,
+            },
+            timeout=12.0,
+            retries=1,
+        )
+        payload = resp.json()
+        quote = payload.get("Global Quote") or {}
+        price_val = quote.get("05. price")
+        if price_val:
+            record_source_status(db, "Alpha Vantage", "HEALTHY", "delayed")
+            return {"status": "ok", "gld_price": float(price_val)}
+        msg = payload.get("Note") or payload.get("Information") or payload.get("Error Message") or "Empty payload"
+        record_source_status(db, "Alpha Vantage", "UNAVAILABLE", "unavailable", str(msg)[:250])
+        return {"status": "error", "error": str(msg)[:250]}
+    except Exception as exc:
+        record_source_status(db, "Alpha Vantage", "UNAVAILABLE", "unavailable", str(exc))
+        return {"status": "error", "error": str(exc)}
 
 
 def get_latest_quotes(db: Session) -> List[Dict[str, Any]]:

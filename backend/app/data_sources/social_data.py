@@ -29,11 +29,39 @@ def sync_social_sentiment(db: Session) -> Dict[str, Any]:
     errors: List[str] = []
     reddit_ok = 0
 
+    ua = settings.REDDIT_USER_AGENT or "GoldAIIntelligence/1.0"
+    oauth_headers: Dict[str, str] = {"User-Agent": ua}
+    use_oauth = False
+    if settings.REDDIT_CLIENT_ID and settings.REDDIT_CLIENT_SECRET:
+        try:
+            import httpx
+
+            tok_resp = httpx.post(
+                "https://www.reddit.com/api/v1/access_token",
+                auth=(settings.REDDIT_CLIENT_ID, settings.REDDIT_CLIENT_SECRET),
+                data={"grant_type": "client_credentials"},
+                headers={"User-Agent": ua},
+                timeout=12.0,
+            )
+            tok_resp.raise_for_status()
+            token = tok_resp.json().get("access_token")
+            if token:
+                oauth_headers = {"Authorization": f"bearer {token}", "User-Agent": ua}
+                use_oauth = True
+        except Exception as exc:
+            logger.warning(f"Reddit OAuth token fetch failed: {exc}")
+            errors.append(f"OAuth: {exc}")
+
     for sub, url in REDDIT_FEEDS:
         try:
+            target_url = (
+                url.replace("https://www.reddit.com", "https://oauth.reddit.com").replace(".json", "")
+                if use_oauth
+                else url
+            )
             resp = fetch_with_retry(
-                url,
-                headers={"User-Agent": settings.REDDIT_USER_AGENT or "GoldAIIntelligence/1.0"},
+                target_url,
+                headers=oauth_headers,
                 timeout=12.0,
                 retries=1,
             )
