@@ -49,15 +49,15 @@ export const Panel: React.FC<{
 }> = ({ title, subtitle, rightSlot, children, className, noPadding }) => (
   <section
     className={cn(
-      'border border-[var(--border-color)] bg-[var(--bg-card)] rounded-sm',
+      'border border-[var(--border-color)] bg-[var(--bg-card)] rounded-lg shadow-sm overflow-hidden',
       className
     )}
   >
     {(title || rightSlot) && (
-      <header className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-[var(--border-color)]">
+      <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-[var(--border-color)] bg-[var(--bg-elevated)]/60">
         <div className="min-w-0">
           {title && (
-            <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--text-primary)] truncate">
+            <h2 className="text-xs font-bold uppercase tracking-[0.08em] text-[var(--text-primary)] truncate">
               {title}
             </h2>
           )}
@@ -68,7 +68,7 @@ export const Panel: React.FC<{
         {rightSlot && <div className="flex items-center gap-2 shrink-0">{rightSlot}</div>}
       </header>
     )}
-    <div className={noPadding ? '' : 'p-3.5'}>{children}</div>
+    <div className={noPadding ? '' : 'p-4'}>{children}</div>
   </section>
 );
 

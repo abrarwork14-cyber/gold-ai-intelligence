@@ -260,6 +260,7 @@ def sync_central_bank_intelligence(db: Session) -> Dict[str, Any]:
         .all()
     )
     added = 0
+    seen_cb_keys = set()
     for art in articles:
         period = art.published_at.strftime("%Y-%m")
         hl_low = art.headline.lower()
@@ -271,6 +272,11 @@ def sync_central_bank_intelligence(db: Session) -> Dict[str, Any]:
             if c_name.lower() in hl_low:
                 country = c_name
                 break
+
+        cb_key = (country, period, art.source)
+        if cb_key in seen_cb_keys:
+            continue
+        seen_cb_keys.add(cb_key)
 
         existing = (
             db.query(CentralBankData)

@@ -3,28 +3,32 @@
 @tailwind utilities;
 
 :root {
-  --bg-primary: #FFFFFF;
-  --bg-sidebar: #F7F7F7;
+  --bg-primary: #F1F5F9;
+  --bg-sidebar: #FFFFFF;
   --bg-card: #FFFFFF;
-  --bg-elevated: #F2F2F2;
-  --border-color: #E5E5E5;
-  --text-primary: #111111;
-  --text-secondary: #666666;
-  --color-bull: #15803D;
-  --color-bear: #B91C1C;
-  --color-warn: #B45309;
+  --bg-elevated: #F8FAFC;
+  --border-color: #CBD5E1;
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --accent: #B45309;
+  --accent-soft: rgba(180, 83, 9, 0.10);
+  --color-bull: #059669;
+  --color-bear: #E11D48;
+  --color-warn: #D97706;
 }
 
 html.dark {
-  --bg-primary: #080808;
-  --bg-sidebar: #101010;
-  --bg-card: #151515;
-  --bg-elevated: #1C1C1C;
-  --border-color: #292929;
-  --text-primary: #FFFFFF;
-  --text-secondary: #A0A0A0;
-  --color-bull: #22C55E;
-  --color-bear: #EF4444;
+  --bg-primary: #0B111D;
+  --bg-sidebar: #0F172A;
+  --bg-card: #11192A;
+  --bg-elevated: #182338;
+  --border-color: #26334D;
+  --text-primary: #F8FAFC;
+  --text-secondary: #94A3B8;
+  --accent: #EAB308;
+  --accent-soft: rgba(234, 179, 8, 0.14);
+  --color-bull: #10B981;
+  --color-bear: #F43F5E;
   --color-warn: #F59E0B;
 }
 
@@ -45,7 +49,6 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Crisp thin scrollbars matching terminal aesthetic */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -57,6 +60,7 @@ body {
 
 ::-webkit-scrollbar-thumb {
   background: var(--border-color);
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {

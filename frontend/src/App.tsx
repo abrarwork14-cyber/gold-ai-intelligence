@@ -7,9 +7,12 @@ import {
   Cpu,
   Database,
   ExternalLink,
+  Flame,
   Minus,
   Moon,
   RefreshCw,
+  Search,
+  Sparkles,
   Sun,
   X,
 } from 'lucide-react';
@@ -30,6 +33,8 @@ const TIMEZONES = [
   { id: 'Europe/London', label: 'London' },
   { id: 'America/New_York', label: 'New York' },
 ];
+
+const CURRENCY_TABS = ['ALL', 'USD', 'GBP', 'EUR', 'JPY', 'CAD', 'AUD', 'NZD', 'CNY', 'CHF'];
 
 const SignalBadge: React.FC<{ signal: string; size?: 'sm' | 'md' | 'lg' }> = ({
   signal,
@@ -55,23 +60,23 @@ const SignalBadge: React.FC<{ signal: string; size?: 'sm' | 'md' | 'lg' }> = ({
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 font-mono font-bold uppercase tracking-wider border rounded-sm',
-        size === 'lg' && 'px-4 py-2.5 text-xl',
+        'inline-flex items-center gap-1.5 font-mono font-bold uppercase tracking-wider border rounded-md transition-colors',
+        size === 'lg' && 'px-4 py-2 text-base',
         size === 'md' && 'px-2.5 py-1 text-xs',
         size === 'sm' && 'px-2 py-0.5 text-[11px]',
-        isBuy && 'text-[var(--color-bull)] border-[var(--color-bull)]/50 bg-[var(--color-bull)]/10',
-        isSell && 'text-[var(--color-bear)] border-[var(--color-bear)]/50 bg-[var(--color-bear)]/10',
+        isBuy && 'text-[var(--color-bull)] border-[var(--color-bull)]/40 bg-[var(--color-bull)]/15',
+        isSell && 'text-[var(--color-bear)] border-[var(--color-bear)]/40 bg-[var(--color-bear)]/15',
         !isBuy &&
           !isSell &&
           'text-[var(--text-secondary)] border-[var(--border-color)] bg-[var(--bg-elevated)]'
       )}
     >
       {isBuy ? (
-        <ArrowUpRight className={size === 'lg' ? 'w-6 h-6' : 'w-3.5 h-3.5'} />
+        <ArrowUpRight className={size === 'lg' ? 'w-5 h-5' : 'w-3.5 h-3.5'} />
       ) : isSell ? (
-        <ArrowDownRight className={size === 'lg' ? 'w-6 h-6' : 'w-3.5 h-3.5'} />
+        <ArrowDownRight className={size === 'lg' ? 'w-5 h-5' : 'w-3.5 h-3.5'} />
       ) : (
-        <Minus className={size === 'lg' ? 'w-6 h-6' : 'w-3.5 h-3.5'} />
+        <Minus className={size === 'lg' ? 'w-5 h-5' : 'w-3.5 h-3.5'} />
       )}
       {label}
     </span>
@@ -115,9 +120,11 @@ export const App: React.FC = () => {
     () => localStorage.getItem('gold_ai_tz') || 'Asia/Karachi'
   );
   const [selectedEventId, setSelectedEventId] = useState<number | null>(null);
-  const [newsTab, setNewsTab] = useState<'past' | 'upcoming' | 'headlines'>('past');
+  const [queueCcy, setQueueCcy] = useState<string>('ALL');
+  const [newsTab, setNewsTab] = useState<'upcoming' | 'past' | 'headlines'>('upcoming');
   const [currencyFilter, setCurrencyFilter] = useState<string>('ALL');
-  const [impactFilter, setImpactFilter] = useState<string>('ALL');
+  const [impactFilter, setImpactFilter] = useState<string>('HIGH');
+  const [searchQuery, setSearchQuery] = useState<string>('');
 
   const [data, setData] = useState<any>(null);
   const [liveQuotes, setLiveQuotes] = useState<any[] | null>(null);
@@ -163,13 +170,6 @@ export const App: React.FC = () => {
     return () => clearInterval(timer);
   }, [loadDashboard]);
 
-  // Auto switch to Upcoming tab if there IS an upcoming high-impact event
-  useEffect(() => {
-    if (data?.news_center?.upcoming_news?.length > 0) {
-      setNewsTab('upcoming');
-    }
-  }, [data?.news_center?.upcoming_news?.length]);
-
   useEffect(() => {
     const pulseTimer = setInterval(async () => {
       try {
@@ -202,14 +202,45 @@ export const App: React.FC = () => {
   }, [liveQuotes]);
 
   const xau = quotesMap['XAUUSD'] || data?.market_strip?.xauusd;
-
   const newsCenter = data?.news_center || {};
   const nextEvent = data?.next_high_impact_event;
-  const upcomingHighEvents = data?.upcoming_high_events || [];
+  const upcomingHighEvents: any[] = data?.upcoming_high_events || [];
   const eventPred = nextEvent?.pre_news_prediction;
   const eventPart = nextEvent?.participants;
   const eventHist = nextEvent?.historical_reaction;
   const buzz = data?.internet_and_platform || {};
+
+  const filteredQueue = useMemo(() => {
+    if (queueCcy === 'ALL') return upcomingHighEvents;
+    return upcomingHighEvents.filter(
+      (ev: any) => (ev.currency || ev.country || '').toUpperCase() === queueCcy
+    );
+  }, [upcomingHighEvents, queueCcy]);
+
+  const filteredTableRows = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = newsTab === 'past' ? newsCenter.past_news || [] : newsCenter.upcoming_news || [];
+    return list.filter((ev: any) => {
+      const ccy = (ev.currency || ev.country || '').toUpperCase();
+      if (currencyFilter !== 'ALL' && ccy !== currencyFilter) return false;
+      if (impactFilter !== 'ALL' && ev.impact_level !== impactFilter) return false;
+      if (q && !(ev.title || '').toLowerCase().includes(q) && !ccy.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [newsTab, newsCenter, currencyFilter, impactFilter, searchQuery]);
+
+  const filteredHeadlines = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = newsCenter.current_news || [];
+    if (!q) return list;
+    return list.filter(
+      (a: any) =>
+        (a.headline || '').toLowerCase().includes(q) ||
+        (a.source || '').toLowerCase().includes(q)
+    );
+  }, [newsCenter.current_news, searchQuery]);
 
   const clockStr = useMemo(() => {
     try {
@@ -231,36 +262,47 @@ export const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)]">
-      {/* SIMPLE CLEAN HEADER */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border-color)] bg-[var(--bg-primary)]/95 backdrop-blur-sm">
-        <div className="max-w-[1360px] mx-auto px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+      {/* MODERN SLATE & SOVEREIGN GOLD HEADER */}
+      <header className="sticky top-0 z-30 border-b border-[var(--border-color)] bg-[var(--bg-sidebar)]/95 backdrop-blur-md">
+        <div className="max-w-[1440px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[10px] font-mono font-bold uppercase border border-[var(--color-bull)]/50 text-[var(--color-bull)] bg-[var(--color-bull)]/10 rounded-sm">
-              <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-bull)] animate-pulse" />
-              LIVE
-            </span>
-            <div className="flex items-center gap-1.5">
+            <div className="w-8 h-8 rounded-lg flex items-center justify-center bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)]">
               <Cpu className="w-4 h-4" />
-              <span className="text-sm font-bold tracking-wider uppercase">GOLD AI</span>
             </div>
-            <span className="hidden sm:inline text-xs font-mono text-[var(--text-secondary)]">
-              <Clock className="w-3 h-3 inline mr-1" />
-              {clockStr}
-            </span>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-extrabold tracking-wide uppercase">GOLD AI</span>
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono font-bold uppercase border border-[var(--color-bull)]/40 text-[var(--color-bull)] bg-[var(--color-bull)]/10 rounded-full">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[var(--color-bull)] animate-pulse" />
+                  LIVE
+                </span>
+              </div>
+              <div className="text-[11px] text-[var(--text-secondary)] hidden sm:flex items-center gap-2">
+                <span className="font-mono flex items-center gap-1">
+                  <Clock className="w-3 h-3" /> {clockStr}
+                </span>
+                <span>•</span>
+                <span>
+                  Sessions: {openSessionNames.length > 0 ? openSessionNames.join(' & ') : 'Weekend/Break'}
+                </span>
+              </div>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Live Gold Price Pill */}
-            <div className="px-3 py-1.5 border border-[var(--border-color)] bg-[var(--bg-card)] rounded-sm text-xs font-mono tabular-nums">
-              <span className="text-[var(--text-secondary)] mr-1.5">GOLD</span>
-              <span className="font-bold">
+            {/* Live Gold Price Card */}
+            <div className="px-3 py-1.5 border border-[var(--accent)]/35 bg-[var(--accent-soft)] rounded-lg text-xs font-mono tabular-nums flex items-center gap-2">
+              <span className="font-bold text-[var(--accent)]">XAU/USD</span>
+              <span className="font-bold text-sm">
                 {xau?.price != null ? formatNum(xau.price, 2, '$') : '—'}
               </span>
               {xau?.change_pct != null && (
                 <span
                   className={cn(
-                    'ml-1.5',
-                    xau.change_pct >= 0 ? 'text-[var(--color-bull)]' : 'text-[var(--color-bear)]'
+                    'px-1.5 py-0.5 rounded text-[11px] font-semibold',
+                    xau.change_pct >= 0
+                      ? 'text-[var(--color-bull)] bg-[var(--color-bull)]/15'
+                      : 'text-[var(--color-bear)] bg-[var(--color-bear)]/15'
                   )}
                 >
                   {xau.change_pct >= 0 ? '+' : ''}
@@ -273,7 +315,7 @@ export const App: React.FC = () => {
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
               aria-label="Select timezone"
-              className="bg-[var(--bg-card)] border border-[var(--border-color)] text-xs px-2 py-1.5 rounded-sm"
+              className="bg-[var(--bg-card)] border border-[var(--border-color)] text-xs px-2.5 py-1.5 rounded-lg"
             >
               {TIMEZONES.map((tz) => (
                 <option key={tz.id} value={tz.id}>
@@ -285,42 +327,45 @@ export const App: React.FC = () => {
             <button
               onClick={handleSyncNow}
               disabled={syncing}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[var(--text-primary)] text-[var(--bg-primary)] rounded-sm disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold bg-[var(--accent)] text-[#0B111D] rounded-lg hover:opacity-90 disabled:opacity-50 transition-opacity"
             >
               <RefreshCw className={cn('w-3.5 h-3.5', syncing && 'animate-spin')} />
-              {syncing ? 'Refreshing...' : 'Refresh'}
+              {syncing ? 'Updating...' : 'Refresh'}
             </button>
 
             <button
               onClick={() => setSourcesModalOpen(true)}
-              className="p-1.5 border border-[var(--border-color)] bg-[var(--bg-card)] hover:border-[var(--text-primary)] rounded-sm"
-              title={`Data Sources (${buzz.sources_healthy ?? 0}/${buzz.sources_total ?? 0} Active)`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono border border-[var(--border-color)] bg-[var(--bg-card)] hover:border-[var(--accent)] rounded-lg"
+              title="View live data feeds"
             >
-              <Database className="w-4 h-4" />
+              <Database className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span className="hidden sm:inline">
+                {buzz.sources_healthy ?? 0}/{buzz.sources_total ?? 0}
+              </span>
             </button>
 
             <button
               onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
               aria-label="Toggle color theme"
-              className="p-1.5 border border-[var(--border-color)] bg-[var(--bg-card)] hover:border-[var(--text-primary)] rounded-sm"
+              className="p-2 border border-[var(--border-color)] bg-[var(--bg-card)] hover:border-[var(--accent)] rounded-lg"
             >
-              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              {theme === 'dark' ? <Sun className="w-4 h-4 text-[var(--accent)]" /> : <Moon className="w-4 h-4" />}
             </button>
           </div>
         </div>
       </header>
 
-      <main className="max-w-[1360px] mx-auto px-4 py-4 space-y-5">
+      <main className="max-w-[1440px] mx-auto px-4 py-5 space-y-5">
         {error && (
-          <div className="border border-[var(--color-warn)]/50 bg-[var(--color-warn)]/5 px-3.5 py-2.5 rounded-sm text-xs flex items-center gap-2">
+          <div className="border border-[var(--color-warn)]/50 bg-[var(--color-warn)]/10 px-4 py-3 rounded-lg text-xs flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-[var(--color-warn)] shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
         {!data && loading ? (
-          <div className="py-20 text-center text-sm text-[var(--text-secondary)]">
-            Loading live Gold market & AI predictions...
+          <div className="py-24 text-center text-sm text-[var(--text-secondary)]">
+            Loading live Gold market, high-impact calendar &amp; AI predictions...
           </div>
         ) : !data ? (
           <EmptyState
@@ -332,433 +377,554 @@ export const App: React.FC = () => {
           />
         ) : (
           <>
-            {/* NEXT HIGH-IMPACT NEWS INTELLIGENCE & PRE-NEWS CROWD PREDICTION */}
-            {nextEvent ? (
-              <section className="border border-[var(--border-color)] bg-[var(--bg-card)] rounded-sm p-4 space-y-3.5">
-                {/* Header: Event Name, Forecast/Previous & Countdown */}
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
-                      <span className="px-1.5 py-0.5 border border-[var(--color-warn)]/60 text-[var(--color-warn)] rounded-sm font-bold">
-                        UPCOMING HIGH-IMPACT NEWS
-                      </span>
-                      <span className="px-1.5 py-0.5 border border-[var(--border-color)] text-[var(--text-primary)] rounded-sm font-semibold">
-                        {nextEvent.currency || nextEvent.country}
-                      </span>
-                      <span className="text-[var(--text-secondary)]">
-                        {formatUtcDate(nextEvent.event_time, timezone)}
-                      </span>
-                    </div>
-                    <div className="text-base font-bold flex flex-wrap items-center gap-2">
-                      <span>
-                        [{nextEvent.country}] {nextEvent.title}
-                      </span>
-                      {eventPred?.verdict && <SignalBadge signal={eventPred.verdict} size="sm" />}
-                    </div>
-                    <div className="text-xs text-[var(--text-secondary)]">
-                      Expected:{' '}
-                      <strong className="text-[var(--text-primary)]">
-                        {nextEvent.forecast_value || 'Awaiting Consensus'}
-                      </strong>{' '}
-                      • Previous:{' '}
-                      <strong className="text-[var(--text-primary)]">
-                        {nextEvent.previous_value || '—'}
-                      </strong>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 font-mono shrink-0">
-                    {[
-                      ['DAYS', eventCd.days],
-                      ['HRS', eventCd.hrs],
-                      ['MIN', eventCd.mins],
-                      ['SEC', eventCd.secs],
-                    ].map(([lbl, val]) => (
-                      <div
-                        key={lbl}
-                        className="w-14 border border-[var(--border-color)] bg-[var(--bg-primary)] py-1.5 text-center rounded-sm"
+            {/* MAIN 2-COLUMN COMMAND CENTER */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* LEFT COLUMN: ALL UPCOMING HIGH-IMPACT NEWS QUEUE */}
+              <Panel
+                className="lg:col-span-4"
+                title={`All High-Impact News (${filteredQueue.length})`}
+                subtitle="Click any event to see its Gold prediction & live positioning"
+                noPadding
+              >
+                {/* Currency Quick-Filter Chips */}
+                <div className="px-3 py-2.5 border-b border-[var(--border-color)] flex flex-wrap gap-1 bg-[var(--bg-primary)]/40">
+                  {CURRENCY_TABS.map((ccy) => {
+                    const count =
+                      ccy === 'ALL'
+                        ? upcomingHighEvents.length
+                        : upcomingHighEvents.filter(
+                            (e: any) => (e.currency || e.country || '').toUpperCase() === ccy
+                          ).length;
+                    if (ccy !== 'ALL' && count === 0) return null;
+                    return (
+                      <button
+                        key={ccy}
+                        type="button"
+                        onClick={() => setQueueCcy(ccy)}
+                        className={cn(
+                          'px-2 py-0.5 text-[10px] font-mono rounded-md border transition-colors',
+                          queueCcy === ccy
+                            ? 'bg-[var(--accent)] text-[#0B111D] border-[var(--accent)] font-bold'
+                            : 'bg-[var(--bg-card)] border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        )}
                       >
-                        <div className="text-base font-bold tabular-nums">{val}</div>
-                        <div className="text-[9px] text-[var(--text-secondary)]">{lbl}</div>
-                      </div>
-                    ))}
-                  </div>
+                        {ccy} ({count})
+                      </button>
+                    );
+                  })}
                 </div>
 
-                {/* Switcher Pills for Next Upcoming High-Impact Events */}
-                {upcomingHighEvents.length > 1 && (
-                  <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border-color)] pt-2.5">
-                    <span className="text-[10px] font-mono uppercase text-[var(--text-secondary)] mr-1">
-                      Select News:
-                    </span>
-                    {upcomingHighEvents.slice(0, 8).map((evItem: any) => {
-                      const isActive = evItem.id === nextEvent.id;
+                {/* Scrollable High-Impact Event Queue */}
+                <div className="max-h-[590px] overflow-y-auto divide-y divide-[var(--border-color)]">
+                  {filteredQueue.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-[var(--text-secondary)]">
+                      No upcoming high-impact events for {queueCcy}.
+                    </div>
+                  ) : (
+                    filteredQueue.map((evItem: any) => {
+                      const isActive = nextEvent?.id === evItem.id;
+                      const ccy = (evItem.currency || evItem.country || 'USD').toUpperCase();
                       return (
                         <button
                           key={evItem.id}
                           type="button"
                           onClick={() => setSelectedEventId(evItem.id)}
                           className={cn(
-                            'px-2 py-1 text-[11px] font-mono border rounded-sm transition-colors text-left',
+                            'w-full text-left px-3.5 py-3 transition-colors flex flex-col gap-1.5 border-l-4',
                             isActive
-                              ? 'bg-[var(--text-primary)] text-[var(--bg-primary)] border-[var(--text-primary)] font-semibold'
-                              : 'bg-[var(--bg-primary)] border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                              ? 'bg-[var(--accent-soft)] border-l-[var(--accent)]'
+                              : 'border-l-transparent hover:bg-[var(--bg-elevated)]/70'
                           )}
                         >
-                          {evItem.currency || evItem.country} • {evItem.title.length > 26 ? `${evItem.title.slice(0, 26)}…` : evItem.title}
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                            <div className="flex items-center gap-1.5">
+                              <span className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-color)] font-bold text-[var(--text-primary)]">
+                                {ccy}
+                              </span>
+                              <span className="inline-flex items-center gap-1 text-[var(--color-bear)] font-semibold text-[10px]">
+                                <Flame className="w-3 h-3" /> HIGH
+                              </span>
+                            </div>
+                            <span className="text-[var(--text-secondary)]">
+                              {formatUtcDate(evItem.event_time, timezone)}
+                            </span>
+                          </div>
+                          <div className="text-xs font-bold text-[var(--text-primary)] leading-snug">
+                            {evItem.title}
+                          </div>
+                          <div className="flex items-center gap-3 text-[11px] font-mono text-[var(--text-secondary)]">
+                            <span>
+                              Fcst:{' '}
+                              <strong className="text-[var(--text-primary)]">
+                                {evItem.forecast_value || 'Pending'}
+                              </strong>
+                            </span>
+                            <span>
+                              Prev:{' '}
+                              <strong className="text-[var(--text-primary)]">
+                                {evItem.previous_value || '—'}
+                              </strong>
+                            </span>
+                          </div>
                         </button>
                       );
-                    })}
-                  </div>
-                )}
+                    })
+                  )}
+                </div>
+              </Panel>
 
-                {/* Event-Specific Prediction + What People / Big Players Are Doing */}
-                {eventPred && eventPart && (
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 border-t border-[var(--border-color)] pt-3">
-                    {/* Left: AI Pre-News Prediction & Gold Reaction Plan */}
-                    <div className="lg:col-span-6 border border-[var(--border-color)] bg-[var(--bg-primary)] p-3.5 rounded-sm space-y-3 text-xs">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-xs uppercase tracking-wider text-[var(--text-primary)]">
-                          AI Prediction For This News
-                        </span>
-                        <SignalBadge signal={eventPred.verdict} size="md" />
-                      </div>
-                      <p className="text-[var(--text-secondary)] leading-relaxed">
-                        {eventPred.expectation_summary}
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                        <div className="border border-[var(--color-bull)]/40 bg-[var(--color-bull)]/5 p-2.5 rounded-sm">
-                          <div className="font-bold text-[var(--color-bull)] mb-1">IF GOLD GOES UP (BUY)</div>
-                          <div className="text-[var(--text-secondary)] leading-snug">{eventPred.buy_rule}</div>
-                        </div>
-                        <div className="border border-[var(--color-bear)]/40 bg-[var(--color-bear)]/5 p-2.5 rounded-sm">
-                          <div className="font-bold text-[var(--color-bear)] mb-1">IF GOLD GOES DOWN (SELL)</div>
-                          <div className="text-[var(--text-secondary)] leading-snug">{eventPred.sell_rule}</div>
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] border-t border-[var(--border-color)] pt-2">
-                        <span>
-                          <strong className="text-[var(--color-warn)]">Safety Tip:</strong> Wait 5–15 mins after news drops before entering so fake spikes settle.
-                        </span>
-                        {eventHist && eventHist.sample_count > 0 && (
-                          <span className="font-mono">
-                            Past {eventHist.sample_count} releases: avg move{' '}
-                            <strong className="text-[var(--text-primary)]">±${eventHist.avg_move_usd}</strong>{' '}
-                            ({eventHist.up_count} UP / {eventHist.down_count} DOWN)
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Right: What Traders & Big Players Are Doing For This News */}
-                    <div className="lg:col-span-6 border border-[var(--border-color)] bg-[var(--bg-primary)] p-3.5 rounded-sm space-y-3 text-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-semibold text-xs uppercase tracking-wider text-[var(--text-primary)]">
-                          What Traders &amp; Big Banks Are Doing
-                        </span>
-                        <div className="flex items-center gap-3 font-mono font-bold text-xs">
-                          <span className="text-[var(--color-bull)]">BUY {eventPart.buy_pct}%</span>
-                          <span className="text-[var(--text-secondary)]">WAIT {eventPart.wait_pct}%</span>
-                          <span className="text-[var(--color-bear)]">SELL {eventPart.sell_pct}%</span>
-                        </div>
-                      </div>
-
-                      <div className="h-3 w-full bg-[var(--bg-elevated)] border border-[var(--border-color)] rounded-sm overflow-hidden flex">
-                        <div className="h-full bg-[var(--color-bull)]" style={{ width: `${eventPart.buy_pct}%` }} />
-                        <div className="flex-1" />
-                        <div className="h-full bg-[var(--color-bear)]" style={{ width: `${eventPart.sell_pct}%` }} />
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {(eventPart.pillars || []).map((p: any) => (
-                          <div
-                            key={p.id}
-                            className="border border-[var(--border-color)] bg-[var(--bg-card)] p-2.5 rounded-sm space-y-1 text-[11px]"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-semibold text-[var(--text-primary)]">{p.label}</span>
-                              <SignalBadge signal={p.action} size="sm" />
-                            </div>
-                            <div className="text-[var(--text-secondary)] leading-snug">{p.note}</div>
+              {/* RIGHT COLUMN: ACTIVE EVENT SPOTLIGHT & AI PREDICTION HUB */}
+              <div className="lg:col-span-8 space-y-4">
+                {nextEvent ? (
+                  <>
+                    {/* Event Spotlight + Countdown Card */}
+                    <section className="border border-[var(--border-color)] bg-[var(--bg-card)] rounded-lg shadow-sm p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] font-bold">
+                              <Sparkles className="w-3 h-3" /> UPCOMING HIGH-IMPACT NEWS
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md border border-[var(--border-color)] bg-[var(--bg-elevated)] font-bold">
+                              {nextEvent.currency || nextEvent.country}
+                            </span>
+                            <span className="text-[var(--text-secondary)]">
+                              {formatUtcDate(nextEvent.event_time, timezone)}
+                            </span>
                           </div>
+
+                          <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
+                            <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">
+                              [{nextEvent.country}] {nextEvent.title}
+                            </h1>
+                            {eventPred?.verdict && <SignalBadge signal={eventPred.verdict} size="md" />}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-3 text-xs pt-0.5">
+                            <span className="px-2.5 py-1 rounded-md border border-[var(--border-color)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                              Expected:{' '}
+                              <strong className="text-[var(--text-primary)] font-mono">
+                                {nextEvent.forecast_value || 'Awaiting Consensus'}
+                              </strong>
+                            </span>
+                            <span className="px-2.5 py-1 rounded-md border border-[var(--border-color)] bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                              Previous:{' '}
+                              <strong className="text-[var(--text-primary)] font-mono">
+                                {nextEvent.previous_value || '—'}
+                              </strong>
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Gold Countdown Clock */}
+                        <div className="flex items-center gap-2 font-mono shrink-0">
+                          {[
+                            ['DAYS', eventCd.days],
+                            ['HRS', eventCd.hrs],
+                            ['MIN', eventCd.mins],
+                            ['SEC', eventCd.secs],
+                          ].map(([lbl, val]) => (
+                            <div
+                              key={lbl}
+                              className="w-14 border border-[var(--accent)]/35 bg-[var(--bg-elevated)] py-2 text-center rounded-lg"
+                            >
+                              <div className="text-lg font-extrabold tabular-nums text-[var(--accent)]">
+                                {val}
+                              </div>
+                              <div className="text-[9px] font-semibold text-[var(--text-secondary)]">{lbl}</div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </section>
+
+                    {/* 2-Card Intelligence Breakdown */}
+                    {eventPred && eventPart && (
+                      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+                        {/* Card 1: AI Prediction For This News */}
+                        <Panel
+                          title="AI Prediction For This News (Gold XAU/USD)"
+                          subtitle="Applies to Gold direction around release"
+                          rightSlot={<SignalBadge signal={eventPred.verdict} size="md" />}
+                        >
+                          <div className="space-y-3 text-xs">
+                            <p className="text-[var(--text-secondary)] leading-relaxed">
+                              {eventPred.expectation_summary}
+                            </p>
+
+                            <div className="space-y-2">
+                              <div className="border border-[var(--color-bull)]/35 bg-[var(--color-bull)]/10 p-3 rounded-lg">
+                                <div className="font-bold text-[var(--color-bull)] mb-1 flex items-center gap-1">
+                                  <ArrowUpRight className="w-4 h-4" /> IF GOLD GOES UP (BUY)
+                                </div>
+                                <div className="text-[var(--text-primary)]/90 leading-snug">
+                                  {eventPred.buy_rule}
+                                </div>
+                              </div>
+
+                              <div className="border border-[var(--color-bear)]/35 bg-[var(--color-bear)]/10 p-3 rounded-lg">
+                                <div className="font-bold text-[var(--color-bear)] mb-1 flex items-center gap-1">
+                                  <ArrowDownRight className="w-4 h-4" /> IF GOLD GOES DOWN (SELL)
+                                </div>
+                                <div className="text-[var(--text-primary)]/90 leading-snug">
+                                  {eventPred.sell_rule}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="border-t border-[var(--border-color)] pt-2.5 flex flex-col gap-1 text-[11px] text-[var(--text-secondary)]">
+                              <span>
+                                <strong className="text-[var(--color-warn)]">Safety Tip:</strong> Wait 5–15 mins after news drops before entering so whipsaw spikes settle.
+                              </span>
+                              {eventHist && eventHist.sample_count > 0 && (
+                                <span className="font-mono">
+                                  Past {eventHist.sample_count} releases: avg move{' '}
+                                  <strong className="text-[var(--text-primary)]">±${eventHist.avg_move_usd}</strong>{' '}
+                                  ({eventHist.up_count} UP / {eventHist.down_count} DOWN)
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </Panel>
+
+                        {/* Card 2: Dynamic Positioning & Big Banks */}
+                        <Panel
+                          title="Who Is Doing What? (Live Flow & Crowd)"
+                          subtitle="Updates from daily ETF flows, DXY/Yields, CFTC & News"
+                          rightSlot={
+                            <div className="flex items-center gap-2.5 font-mono font-bold text-xs">
+                              <span className="text-[var(--color-bull)]">BUY {eventPart.buy_pct}%</span>
+                              <span className="text-[var(--text-secondary)]">WAIT {eventPart.wait_pct}%</span>
+                              <span className="text-[var(--color-bear)]">SELL {eventPart.sell_pct}%</span>
+                            </div>
+                          }
+                        >
+                          <div className="space-y-3 text-xs">
+                            <div className="h-3 w-full bg-[var(--bg-elevated)] border border-[var(--border-color)] rounded-full overflow-hidden flex">
+                              <div
+                                className="h-full bg-[var(--color-bull)] transition-all"
+                                style={{ width: `${eventPart.buy_pct}%` }}
+                              />
+                              <div className="flex-1" />
+                              <div
+                                className="h-full bg-[var(--color-bear)] transition-all"
+                                style={{ width: `${eventPart.sell_pct}%` }}
+                              />
+                            </div>
+
+                            <div className="space-y-2">
+                              {(eventPart.pillars || []).map((p: any) => (
+                                <div
+                                  key={p.id}
+                                  className="border border-[var(--border-color)] bg-[var(--bg-elevated)]/60 p-2.5 rounded-lg space-y-1 text-[11px]"
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-bold text-[var(--text-primary)]">{p.label}</span>
+                                    <SignalBadge signal={p.action} size="sm" />
+                                  </div>
+                                  <div className="text-[var(--text-secondary)] leading-snug">{p.note}</div>
+                                </div>
+                              ))}
+                            </div>
+
+                            {eventPart.squeeze_warning && (
+                              <div className="border border-[var(--color-warn)]/50 bg-[var(--color-warn)]/10 px-3 py-2 rounded-lg text-[11px] flex items-start gap-2">
+                                <AlertTriangle className="w-4 h-4 text-[var(--color-warn)] shrink-0 mt-0.5" />
+                                <span>{eventPart.squeeze_warning}</span>
+                              </div>
+                            )}
+                          </div>
+                        </Panel>
+                      </div>
+                    )}
+
+                    {/* Related Live Headlines Bar */}
+                    {nextEvent.matched_news && nextEvent.matched_news.length > 0 && (
+                      <div className="border border-[var(--border-color)] bg-[var(--bg-card)] rounded-lg p-3 flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-mono text-[11px] font-bold uppercase text-[var(--accent)] shrink-0">
+                          Related Headlines:
+                        </span>
+                        {nextEvent.matched_news.slice(0, 3).map((mn: any) => (
+                          <a
+                            key={mn.id}
+                            href={mn.source_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[var(--border-color)] bg-[var(--bg-elevated)] rounded-md hover:border-[var(--accent)] truncate max-w-full sm:max-w-[440px] text-[11px]"
+                          >
+                            <span className="truncate">{mn.headline}</span>
+                            <span className="text-[var(--text-secondary)] font-mono shrink-0">({mn.source})</span>
+                            <ExternalLink className="w-3 h-3 shrink-0 text-[var(--text-secondary)]" />
+                          </a>
                         ))}
                       </div>
-
-                      {eventPart.squeeze_warning && (
-                        <div className="border border-[var(--color-warn)]/50 bg-[var(--color-warn)]/10 px-2.5 py-2 rounded-sm text-[11px] flex items-start gap-1.5">
-                          <AlertTriangle className="w-3.5 h-3.5 text-[var(--color-warn)] shrink-0 mt-0.5" />
-                          <span>{eventPart.squeeze_warning}</span>
-                        </div>
-                      )}
+                    )}
+                  </>
+                ) : (
+                  <Panel title="Upcoming High-Impact News">
+                    <div className="py-10 text-center text-xs text-[var(--text-secondary)]">
+                      No upcoming high-impact events remaining this week. Check Past Releases or All Impacts below.
                     </div>
-                  </div>
+                  </Panel>
                 )}
+              </div>
+            </div>
 
-                {nextEvent.matched_news && nextEvent.matched_news.length > 0 && (
-                  <div className="border-t border-[var(--border-color)] pt-2.5 flex flex-wrap items-center gap-2 text-[11px]">
-                    <span className="font-mono uppercase text-[var(--text-secondary)] shrink-0">
-                      Related News:
-                    </span>
-                    {nextEvent.matched_news.slice(0, 2).map((mn: any) => (
-                      <a
-                        key={mn.id}
-                        href={mn.source_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 px-2 py-0.5 border border-[var(--border-color)] bg-[var(--bg-primary)] rounded-sm hover:border-[var(--text-primary)] truncate max-w-full sm:max-w-[520px]"
-                      >
-                        <span className="truncate">{mn.headline}</span>
-                        <span className="text-[var(--text-secondary)] font-mono shrink-0">({mn.source})</span>
-                        <ExternalLink className="w-3 h-3 shrink-0 text-[var(--text-secondary)]" />
-                      </a>
-                    ))}
-                  </div>
-                )}
-              </section>
-            ) : (
-              <section className="border border-[var(--border-color)] bg-[var(--bg-card)] rounded-sm px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <div className="flex items-center gap-2">
-                  <span className="px-1.5 py-0.5 text-[10px] font-mono border border-[var(--color-warn)]/60 text-[var(--color-warn)] rounded-sm font-bold">
-                    HIGH IMPACT NEWS ONLY
-                  </span>
-                  <span className="text-[var(--text-secondary)]">
-                    No more major high-impact news remaining this week. See past news moves below.
-                  </span>
-                </div>
-                <span className="text-[11px] font-mono text-[var(--text-secondary)]">
-                  Markets Open: {openSessionNames.length > 0 ? openSessionNames.join(' & ') : 'Closed (Weekend/Break)'}
-                </span>
-              </section>
-            )}
-
-            {/* GLOBAL NEWS & ECONOMIC CALENDAR */}
+            {/* FULL-WIDTH GLOBAL NEWS & ECONOMIC CALENDAR */}
             <Panel
               title="Global News & Economic Calendar (All Currencies)"
-              subtitle="Click any upcoming event row to inspect its prediction & trader positioning at the top • USD, EUR, GBP, JPY, AUD, CAD, CHF, NZD, CNY"
-                rightSlot={
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {newsTab !== 'headlines' && (
-                      <>
-                        <select
-                          value={currencyFilter}
-                          onChange={(e) => setCurrencyFilter(e.target.value)}
-                          aria-label="Filter by currency"
-                          className="bg-[var(--bg-primary)] border border-[var(--border-color)] text-[11px] font-mono px-1.5 py-1 rounded-sm"
-                        >
-                          {['ALL', 'USD', 'EUR', 'GBP', 'JPY', 'CAD', 'AUD', 'CHF', 'NZD', 'CNY'].map((c) => (
-                            <option key={c} value={c}>
-                              {c === 'ALL' ? 'All Currencies' : c}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          value={impactFilter}
-                          onChange={(e) => setImpactFilter(e.target.value)}
-                          aria-label="Filter by impact"
-                          className="bg-[var(--bg-primary)] border border-[var(--border-color)] text-[11px] font-mono px-1.5 py-1 rounded-sm"
-                        >
-                          <option value="ALL">All Impacts</option>
-                          <option value="HIGH">HIGH Only</option>
-                          <option value="MEDIUM">MEDIUM</option>
-                          <option value="LOW">LOW</option>
-                        </select>
-                      </>
-                    )}
-                    <button
-                      onClick={() => setNewsTab('past')}
-                      className={cn(
-                        'px-2 py-1 text-[11px] font-mono border rounded-sm',
-                        newsTab === 'past'
-                          ? 'bg-[var(--text-primary)] text-[var(--bg-primary)] border-[var(--text-primary)] font-semibold'
-                          : 'border-[var(--border-color)] text-[var(--text-secondary)]'
-                      )}
-                    >
-                      Past ({(newsCenter.past_news || []).length})
-                    </button>
+              subtitle="Click any upcoming row to analyze its prediction & market flow above"
+              rightSlot={
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-secondary)]" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search event or currency..."
+                      className="bg-[var(--bg-card)] border border-[var(--border-color)] text-xs pl-8 pr-2.5 py-1 rounded-md w-44 sm:w-52"
+                    />
+                  </div>
+
+                  {newsTab !== 'headlines' && (
+                    <>
+                      <select
+                        value={currencyFilter}
+                        onChange={(e) => setCurrencyFilter(e.target.value)}
+                        aria-label="Filter by currency"
+                        className="bg-[var(--bg-card)] border border-[var(--border-color)] text-xs font-mono px-2 py-1 rounded-md"
+                      >
+                        {CURRENCY_TABS.map((c) => (
+                          <option key={c} value={c}>
+                            {c === 'ALL' ? 'All Currencies' : c}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        value={impactFilter}
+                        onChange={(e) => setImpactFilter(e.target.value)}
+                        aria-label="Filter by impact"
+                        className="bg-[var(--bg-card)] border border-[var(--border-color)] text-xs font-mono px-2 py-1 rounded-md"
+                      >
+                        <option value="HIGH">HIGH Only</option>
+                        <option value="ALL">All Impacts</option>
+                        <option value="MEDIUM">MEDIUM</option>
+                        <option value="LOW">LOW</option>
+                      </select>
+                    </>
+                  )}
+
+                  <div className="inline-flex border border-[var(--border-color)] rounded-md overflow-hidden">
                     <button
                       onClick={() => setNewsTab('upcoming')}
                       className={cn(
-                        'px-2 py-1 text-[11px] font-mono border rounded-sm',
+                        'px-2.5 py-1 text-xs font-mono',
                         newsTab === 'upcoming'
-                          ? 'bg-[var(--text-primary)] text-[var(--bg-primary)] border-[var(--text-primary)] font-semibold'
-                          : 'border-[var(--border-color)] text-[var(--text-secondary)]'
+                          ? 'bg-[var(--accent)] text-[#0B111D] font-bold'
+                          : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
                       )}
                     >
                       Upcoming ({(newsCenter.upcoming_news || []).length})
                     </button>
                     <button
+                      onClick={() => setNewsTab('past')}
+                      className={cn(
+                        'px-2.5 py-1 text-xs font-mono border-l border-[var(--border-color)]',
+                        newsTab === 'past'
+                          ? 'bg-[var(--accent)] text-[#0B111D] font-bold'
+                          : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
+                      )}
+                    >
+                      Past ({(newsCenter.past_news || []).length})
+                    </button>
+                    <button
                       onClick={() => setNewsTab('headlines')}
                       className={cn(
-                        'px-2 py-1 text-[11px] font-mono border rounded-sm',
+                        'px-2.5 py-1 text-xs font-mono border-l border-[var(--border-color)]',
                         newsTab === 'headlines'
-                          ? 'bg-[var(--text-primary)] text-[var(--bg-primary)] border-[var(--text-primary)] font-semibold'
-                          : 'border-[var(--border-color)] text-[var(--text-secondary)]'
+                          ? 'bg-[var(--accent)] text-[#0B111D] font-bold'
+                          : 'bg-[var(--bg-card)] text-[var(--text-secondary)]'
                       )}
                     >
                       Headlines ({(newsCenter.current_news || []).length})
                     </button>
                   </div>
-                }
-                noPadding
-              >
-                <div className="max-h-[380px] overflow-y-auto">
-                  {newsTab === 'past' && (
-                    <table className="w-full text-xs">
-                      <thead className="border-b border-[var(--border-color)] text-[10px] font-mono uppercase text-[var(--text-secondary)] sticky top-0 bg-[var(--bg-card)]">
-                        <tr>
-                          <th className="text-left px-3 py-2">Date & Time</th>
-                          <th className="text-left px-3 py-2">Currency / Event</th>
-                          <th className="text-right px-3 py-2">Actual / Fcst / Prev</th>
-                          <th className="text-right px-3 py-2">Gold Moved</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--border-color)]">
-                        {(newsCenter.past_news || [])
-                          .filter(
-                            (ev: any) =>
-                              (currencyFilter === 'ALL' || (ev.currency || ev.country) === currencyFilter) &&
-                              (impactFilter === 'ALL' || ev.impact_level === impactFilter)
-                          )
-                          .map((ev: any) => (
-                            <tr key={ev.id} className="hover:bg-[var(--bg-elevated)]">
-                              <td className="px-3 py-2 font-mono text-[11px] text-[var(--text-secondary)]">
-                                {formatUtcDate(ev.event_time, timezone)}
-                              </td>
-                              <td className="px-3 py-2 font-medium">
-                                <span className="mr-1.5 px-1 py-0.5 text-[9px] font-mono border border-[var(--border-color)] rounded-sm">
-                                  {ev.currency || ev.country}
-                                </span>
-                                <span
-                                  className={cn(
-                                    'mr-1.5 px-1 py-0.5 text-[9px] font-mono border rounded-sm',
-                                    ev.impact_level === 'HIGH'
-                                      ? 'border-[var(--color-warn)]/60 text-[var(--color-warn)]'
-                                      : 'border-[var(--border-color)] text-[var(--text-secondary)]'
-                                  )}
-                                >
-                                  {ev.impact_level}
-                                </span>
-                                {ev.title}
-                              </td>
-                              <td className="px-3 py-2 text-right font-mono text-[var(--text-secondary)]">
-                                {[ev.actual_value, ev.forecast_value, ev.previous_value].some(Boolean)
-                                  ? `${ev.actual_value ?? '—'} / ${ev.forecast_value ?? '—'} / ${ev.previous_value ?? '—'}`
-                                  : 'Speech / Policy'}
-                              </td>
-                              <td className="px-3 py-2 text-right font-mono font-bold">
-                                {ev.gold_move_usd != null ? (
-                                  <span
-                                    className={
-                                      ev.gold_move_usd >= 0
-                                        ? 'text-[var(--color-bull)]'
-                                        : 'text-[var(--color-bear)]'
-                                    }
-                                  >
-                                    {ev.gold_move_usd >= 0 ? '▲ +' : '▼ '}${ev.gold_move_usd.toFixed(2)}
-                                  </span>
-                                ) : (
-                                  '—'
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                      </tbody>
-                    </table>
-                  )}
-
-                  {newsTab === 'upcoming' && (
-                    <table className="w-full text-xs">
-                      <thead className="border-b border-[var(--border-color)] text-[10px] font-mono uppercase text-[var(--text-secondary)] sticky top-0 bg-[var(--bg-card)]">
-                        <tr>
-                          <th className="text-left px-3 py-2">Time</th>
-                          <th className="text-left px-3 py-2">Currency / Event</th>
-                          <th className="text-right px-3 py-2">Expected</th>
-                          <th className="text-right px-3 py-2">Previous</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--border-color)]">
-                        {(newsCenter.upcoming_news || [])
-                          .filter(
-                            (ev: any) =>
-                              (currencyFilter === 'ALL' || (ev.currency || ev.country) === currencyFilter) &&
-                              (impactFilter === 'ALL' || ev.impact_level === impactFilter)
-                          )
-                          .map((ev: any) => (
-                            <tr
-                              key={ev.id}
-                              onClick={() => {
-                                setSelectedEventId(ev.id);
-                                window.scrollTo({ top: 0, behavior: 'smooth' });
-                              }}
-                              title="Click to inspect pre-news AI prediction & trader positioning for this event"
-                              className={cn(
-                                'hover:bg-[var(--bg-elevated)] cursor-pointer',
-                                nextEvent?.id === ev.id && 'bg-[var(--bg-elevated)]'
-                              )}
-                            >
-                              <td className="px-3 py-2 font-mono text-[11px] text-[var(--text-secondary)]">
-                                {formatUtcDate(ev.event_time, timezone)}
-                              </td>
-                              <td className="px-3 py-2 font-medium">
-                                <span className="mr-1.5 px-1 py-0.5 text-[9px] font-mono border border-[var(--border-color)] rounded-sm">
-                                  {ev.currency || ev.country}
-                                </span>
-                                <span
-                                  className={cn(
-                                    'mr-1.5 px-1 py-0.5 text-[9px] font-mono border rounded-sm',
-                                    ev.impact_level === 'HIGH'
-                                      ? 'border-[var(--color-warn)]/60 text-[var(--color-warn)]'
-                                      : 'border-[var(--border-color)] text-[var(--text-secondary)]'
-                                  )}
-                                >
-                                  {ev.impact_level}
-                                </span>
-                                {ev.title}
-                              </td>
-                              <td className="px-3 py-2 text-right font-mono">{ev.forecast_value || 'Pending'}</td>
-                              <td className="px-3 py-2 text-right font-mono text-[var(--text-secondary)]">
-                                {ev.previous_value || '—'}
-                              </td>
-                            </tr>
-                          ))}
-                      </tbody>
-                    </table>
-                  )}
-
-                  {newsTab === 'headlines' && (
-                    <div className="divide-y divide-[var(--border-color)]">
-                      {(newsCenter.current_news || []).map((item: any) => (
-                        <div key={item.id} className="p-3 flex items-start justify-between gap-3 hover:bg-[var(--bg-elevated)]">
-                          <div className="space-y-1 min-w-0">
-                            <div className="text-[10px] font-mono text-[var(--text-secondary)]">
-                              {item.source} • {item.importance} • {formatUtcDate(item.published_at, timezone)}
-                            </div>
-                            <a
-                              href={item.source_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="text-xs font-semibold hover:underline flex items-center gap-1"
-                            >
-                              <span className="line-clamp-2">{item.headline}</span>
-                              <ExternalLink className="w-3 h-3 shrink-0 text-[var(--text-secondary)]" />
-                            </a>
-                          </div>
-                          <SignalBadge signal={item.signal} />
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </div>
-              </Panel>
+              }
+              noPadding
+            >
+              <div className="max-h-[440px] overflow-y-auto">
+                {newsTab === 'upcoming' && (
+                  <table className="w-full text-xs">
+                    <thead className="border-b border-[var(--border-color)] text-[10px] font-mono uppercase text-[var(--text-secondary)] sticky top-0 bg-[var(--bg-elevated)]">
+                      <tr>
+                        <th className="text-left px-4 py-2.5">Time</th>
+                        <th className="text-left px-4 py-2.5">Currency / Event</th>
+                        <th className="text-right px-4 py-2.5">Expected</th>
+                        <th className="text-right px-4 py-2.5">Previous</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-color)]">
+                      {filteredTableRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="px-4 py-8 text-center text-[var(--text-secondary)]">
+                            No upcoming events match the selected filters.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredTableRows.map((ev: any) => (
+                          <tr
+                            key={ev.id}
+                            onClick={() => {
+                              setSelectedEventId(ev.id);
+                              window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            title="Click to inspect pre-news AI prediction & positioning"
+                            className={cn(
+                              'cursor-pointer transition-colors hover:bg-[var(--bg-elevated)]',
+                              nextEvent?.id === ev.id && 'bg-[var(--accent-soft)]'
+                            )}
+                          >
+                            <td className="px-4 py-2.5 font-mono text-[11px] text-[var(--text-secondary)] whitespace-nowrap">
+                              {formatUtcDate(ev.event_time, timezone)}
+                            </td>
+                            <td className="px-4 py-2.5 font-medium">
+                              <span className="mr-1.5 px-1.5 py-0.5 text-[10px] font-mono border border-[var(--border-color)] bg-[var(--bg-elevated)] rounded">
+                                {ev.currency || ev.country}
+                              </span>
+                              <span
+                                className={cn(
+                                  'mr-2 px-1.5 py-0.5 text-[10px] font-mono border rounded',
+                                  ev.impact_level === 'HIGH'
+                                    ? 'border-[var(--color-bear)]/50 text-[var(--color-bear)] bg-[var(--color-bear)]/10 font-bold'
+                                    : ev.impact_level === 'MEDIUM'
+                                    ? 'border-[var(--color-warn)]/50 text-[var(--color-warn)]'
+                                    : 'border-[var(--border-color)] text-[var(--text-secondary)]'
+                                )}
+                              >
+                                {ev.impact_level}
+                              </span>
+                              {ev.title}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono font-semibold">
+                              {ev.forecast_value || 'Pending'}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono text-[var(--text-secondary)]">
+                              {ev.previous_value || '—'}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                )}
+
+                {newsTab === 'past' && (
+                  <table className="w-full text-xs">
+                    <thead className="border-b border-[var(--border-color)] text-[10px] font-mono uppercase text-[var(--text-secondary)] sticky top-0 bg-[var(--bg-elevated)]">
+                      <tr>
+                        <th className="text-left px-4 py-2.5">Date &amp; Time</th>
+                        <th className="text-left px-4 py-2.5">Currency / Event</th>
+                        <th className="text-right px-4 py-2.5">Actual / Fcst / Prev</th>
+                        <th className="text-right px-4 py-2.5">Gold Moved</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-color)]">
+                      {filteredTableRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="px-4 py-8 text-center text-[var(--text-secondary)]">
+                            No past events match the selected filters.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredTableRows.map((ev: any) => (
+                          <tr key={ev.id} className="hover:bg-[var(--bg-elevated)]">
+                            <td className="px-4 py-2.5 font-mono text-[11px] text-[var(--text-secondary)] whitespace-nowrap">
+                              {formatUtcDate(ev.event_time, timezone)}
+                            </td>
+                            <td className="px-4 py-2.5 font-medium">
+                              <span className="mr-1.5 px-1.5 py-0.5 text-[10px] font-mono border border-[var(--border-color)] bg-[var(--bg-elevated)] rounded">
+                                {ev.currency || ev.country}
+                              </span>
+                              <span
+                                className={cn(
+                                  'mr-2 px-1.5 py-0.5 text-[10px] font-mono border rounded',
+                                  ev.impact_level === 'HIGH'
+                                    ? 'border-[var(--color-bear)]/50 text-[var(--color-bear)] bg-[var(--color-bear)]/10 font-bold'
+                                    : 'border-[var(--border-color)] text-[var(--text-secondary)]'
+                                )}
+                              >
+                                {ev.impact_level}
+                              </span>
+                              {ev.title}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono text-[var(--text-secondary)]">
+                              {[ev.actual_value, ev.forecast_value, ev.previous_value].some(Boolean)
+                                ? `${ev.actual_value ?? '—'} / ${ev.forecast_value ?? '—'} / ${ev.previous_value ?? '—'}`
+                                : 'Speech / Policy'}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono font-bold">
+                              {ev.gold_move_usd != null ? (
+                                <span
+                                  className={
+                                    ev.gold_move_usd >= 0
+                                      ? 'text-[var(--color-bull)]'
+                                      : 'text-[var(--color-bear)]'
+                                  }
+                                >
+                                  {ev.gold_move_usd >= 0 ? '▲ +' : '▼ '}${ev.gold_move_usd.toFixed(2)}
+                                </span>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                )}
+
+                {newsTab === 'headlines' && (
+                  <div className="divide-y divide-[var(--border-color)]">
+                    {filteredHeadlines.map((item: any) => (
+                      <div
+                        key={item.id}
+                        className="px-4 py-3 flex items-start justify-between gap-3 hover:bg-[var(--bg-elevated)]"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="text-[10px] font-mono text-[var(--text-secondary)]">
+                            {item.source} • {item.importance} • {formatUtcDate(item.published_at, timezone)}
+                          </div>
+                          <a
+                            href={item.source_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs font-semibold hover:text-[var(--accent)] flex items-center gap-1"
+                          >
+                            <span className="line-clamp-2">{item.headline}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0 text-[var(--text-secondary)]" />
+                          </a>
+                        </div>
+                        <SignalBadge signal={item.signal} />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </Panel>
           </>
         )}
       </main>
 
       {/* Data Sources Modal */}
       {sourcesModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <div className="w-full max-w-2xl border border-[var(--border-color)] bg-[var(--bg-card)] rounded-sm shadow-2xl">
-            <div className="px-4 py-3 border-b border-[var(--border-color)] flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider">
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl border border-[var(--border-color)] bg-[var(--bg-card)] rounded-lg shadow-2xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-[var(--border-color)] bg-[var(--bg-elevated)] flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider">
                 Live Data Sources ({buzz.sources_healthy ?? 0}/{buzz.sources_total ?? 0} Healthy)
               </span>
               <button
@@ -770,9 +936,9 @@ export const App: React.FC = () => {
             </div>
             <div className="max-h-[70vh] overflow-y-auto divide-y divide-[var(--border-color)] text-xs">
               {(buzz.sources || []).map((s: any) => (
-                <div key={s.name} className="p-3 flex items-center justify-between gap-3">
+                <div key={s.name} className="p-3.5 flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="font-medium truncate">{s.name}</div>
+                    <div className="font-semibold truncate">{s.name}</div>
                     <div className="text-[10px] font-mono text-[var(--text-secondary)] uppercase">
                       {s.category} • {s.freshness}
                     </div>
@@ -784,12 +950,12 @@ export const App: React.FC = () => {
                   </div>
                   <span
                     className={cn(
-                      'px-2 py-0.5 text-[10px] font-mono border rounded-sm shrink-0',
+                      'px-2 py-0.5 text-[10px] font-mono font-bold border rounded-md shrink-0',
                       s.status === 'HEALTHY'
-                        ? 'border-[var(--color-bull)]/50 text-[var(--color-bull)]'
+                        ? 'border-[var(--color-bull)]/50 text-[var(--color-bull)] bg-[var(--color-bull)]/10'
                         : s.status === 'UNAVAILABLE'
-                        ? 'border-[var(--color-bear)]/50 text-[var(--color-bear)]'
-                        : 'border-[var(--color-warn)]/50 text-[var(--color-warn)]'
+                        ? 'border-[var(--color-bear)]/50 text-[var(--color-bear)] bg-[var(--color-bear)]/10'
+                        : 'border-[var(--color-warn)]/50 text-[var(--color-warn)] bg-[var(--color-warn)]/10'
                     )}
                   >
                     {s.status}

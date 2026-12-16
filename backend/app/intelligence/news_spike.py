@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
+from app.data_sources.market_data import get_latest_quotes
 from app.models.entities import (
     AIPrediction,
     ETFFlow,
@@ -106,6 +107,76 @@ def _event_keywords(ev: EconomicEvent) -> List[str]:
         words = [w for w in re.findall(r"[a-z]{4,}", title_low) if w not in ("index", "change", "official", "large")]
         metric_tokens.extend(words[:3])
     return list(dict.fromkeys(metric_tokens + ccy_tokens))
+
+
+def compute_dynamic_big_banks_signal(db: Session) -> Dict[str, Any]:
+    """
+    Combine weekly CFTC COT positioning with live daily ETF flows (GLD/IAU/GLDM/SGOL)
+    and live institutional macro pressure (US 10Y yields, DXY, intraday Gold move)
+    so Big Banks & Funds updates dynamically instead of staying frozen on weekly COT.
+    """
+    cot = db.query(InstitutionalPosition).order_by(desc(InstitutionalPosition.report_date)).first()
+    etfs = db.query(ETFFlow).order_by(desc(ETFFlow.as_of_date)).limit(4).all()
+    quotes = {q["symbol"]: q for q in get_latest_quotes(db)}
+
+    if not cot:
+        return {"action": "WAIT", "note": "CFTC positioning not synced.", "mm_net": None}
+
+    mm_net = cot.managed_money_net or 0
+    wk = cot.weekly_change_mm_net
+    etf_in = sum(1 for e in etfs if e.flow_direction == "INFLOW")
+    etf_out = sum(1 for e in etfs if e.flow_direction == "OUTFLOW")
+    latest_etf = etfs[0] if etfs else None
+
+    score = 0
+    # 1. Weekly CFTC COT positioning
+    if mm_net > 0 and (wk is None or wk > 0):
+        score += 1
+    elif mm_net < 0 or (wk is not None and wk < -3000):
+        score -= 1
+
+    # 2. Daily Gold ETF flow pressure
+    if latest_etf and latest_etf.flow_direction == "INFLOW" and etf_in > etf_out:
+        score += 1
+    elif (latest_etf and latest_etf.flow_direction == "OUTFLOW") or etf_out > etf_in:
+        score -= 1
+
+    # 3. Live institutional macro drivers (DXY + 10Y Yields + Gold intraday flow)
+    dxy_chg = (quotes.get("DX-Y.NYB") or {}).get("change_pct")
+    tnx_chg = (quotes.get("^TNX") or {}).get("change_pct")
+    xau_chg = (quotes.get("XAUUSD") or {}).get("change_pct")
+
+    macro_parts = []
+    if (dxy_chg is not None and dxy_chg >= 0.15) or (tnx_chg is not None and tnx_chg >= 0.4) or (xau_chg is not None and xau_chg <= -0.45):
+        score -= 1
+        if xau_chg is not None and xau_chg <= -0.45:
+            macro_parts.append(f"Gold {xau_chg:+.2f}%")
+        if dxy_chg is not None and abs(dxy_chg) >= 0.1:
+            macro_parts.append(f"DXY {dxy_chg:+.2f}%")
+        if tnx_chg is not None and abs(tnx_chg) >= 0.25:
+            macro_parts.append(f"10Y {tnx_chg:+.2f}%")
+    elif (dxy_chg is not None and dxy_chg <= -0.15) or (tnx_chg is not None and tnx_chg <= -0.4) or (xau_chg is not None and xau_chg >= 0.45):
+        score += 1
+        if xau_chg is not None and xau_chg >= 0.45:
+            macro_parts.append(f"Gold {xau_chg:+.2f}%")
+        if dxy_chg is not None and abs(dxy_chg) >= 0.1:
+            macro_parts.append(f"DXY {dxy_chg:+.2f}%")
+
+    if score >= 2:
+        action = "BUY"
+    elif score <= -1:
+        action = "SELL"
+    else:
+        action = "WAIT"
+
+    wk_str = f" ({wk:+,.0f} w/w)" if wk is not None else ""
+    macro_str = f" • Live flow: {', '.join(macro_parts)}" if macro_parts else ""
+    note = (
+        f"CFTC Weekly: {mm_net:,.0f} net BUY{wk_str} • "
+        f"ETFs: {etf_in} inflow/{etf_out} outflow"
+        f"{macro_str}"
+    )
+    return {"action": action, "note": note, "mm_net": mm_net}
 
 
 def _compute_event_gold_move(db: Session, event_time: datetime) -> Optional[float]:
@@ -260,24 +331,11 @@ def build_event_intelligence(db: Session, ev: Optional[EconomicEvent]) -> Option
     hist_up_count = sum(1 for x in hist_moves if x > 0)
     hist_down_count = sum(1 for x in hist_moves if x < 0)
 
-    # 3. What Participants Are Doing Ahead of This News
+    # 3. What Participants Are Doing Ahead of This News (Dynamic CFTC + Daily ETF + Live DXY/Yields)
+    bp_info = compute_dynamic_big_banks_signal(db)
+    bp_action = bp_info["action"]
+    bp_note = bp_info["note"]
     cot = db.query(InstitutionalPosition).order_by(desc(InstitutionalPosition.report_date)).first()
-    etfs = db.query(ETFFlow).order_by(desc(ETFFlow.as_of_date)).limit(4).all()
-    if cot:
-        mm_net = cot.managed_money_net or 0
-        wk = cot.weekly_change_mm_net
-        etf_in = sum(1 for e in etfs if e.flow_direction == "INFLOW")
-        etf_out = sum(1 for e in etfs if e.flow_direction == "OUTFLOW")
-        if mm_net > 0 and (wk is None or wk >= 0) and etf_in >= etf_out:
-            bp_action = "BUY"
-        elif mm_net > 0:
-            bp_action = "WAIT"
-        else:
-            bp_action = "SELL"
-        bp_note = f"Hedge funds hold {mm_net:,.0f} net BUY contracts" + (f" ({wk:+,.0f} w/w)" if wk is not None else "") + f"; ETF flows {etf_in} in / {etf_out} out."
-    else:
-        bp_action = "WAIT"
-        bp_note = "CFTC positioning not synced."
 
     # Public crowd & retail posts (excluding Chart Analysts / TradingView ideas)
     all_posts = (

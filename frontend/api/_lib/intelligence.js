@@ -412,9 +412,10 @@ export async function buildSimpleDashboardPayload(selectedEventId = null, forceR
     }
   };
 
-  const [yahooGold, yahooGld, ffItems, fxItems, cftcRows, fxRss, googleGoldRss, mwRss] = await Promise.all([
+  const [yahooGold, yahooGld, yahooDxy, ffItems, fxItems, cftcRows, fxRss, googleGoldRss, mwRss] = await Promise.all([
     track('Yahoo Finance (Gold GC=F)', 'market', () => safeFetchJson('https://query1.finance.yahoo.com/v8/finance/chart/GC=F?range=7d&interval=1h')),
     track('Gold ETFs (GLD Volume Flow)', 'institutional', () => safeFetchJson('https://query1.finance.yahoo.com/v8/finance/chart/GLD?range=10d&interval=1d')),
+    track('US Dollar Index (DXY)', 'market', () => safeFetchJson('https://query1.finance.yahoo.com/v8/finance/chart/DX-Y.NYB?range=5d&interval=1d')),
     track('ForexFactory / FairEconomy Calendar', 'calendar', () => safeFetchJson('https://nfs.faireconomy.media/ff_calendar_thisweek.json')),
     track('FXStreet Economic Calendar API', 'calendar', () => safeFetchJson(
       `https://calendar-api.fxstreet.com/en/api/v1/eventDates/${sDate}/${eDate}`,
@@ -429,16 +430,21 @@ export async function buildSimpleDashboardPayload(selectedEventId = null, forceR
   ]);
 
   const goldData = parseYahooBars(yahooGold);
+  const dxyData = parseYahooBars(yahooDxy);
   const ml1h = compute1hMomentum(goldData.bars);
 
-  // ETF flow summary from GLD closes
+  // ETF flow summary from GLD closes (track both latest session & multi-day count)
   let etfIn = 0;
   let etfOut = 0;
-  const gldCloses = yahooGld?.chart?.result?.[0]?.indicators?.quote?.[0]?.close || [];
+  let latestEtfDir = 'NEUTRAL';
+  const gldCloses = (yahooGld?.chart?.result?.[0]?.indicators?.quote?.[0]?.close || []).filter((v) => v != null);
   for (let i = 1; i < gldCloses.length; i++) {
-    if (gldCloses[i] != null && gldCloses[i - 1] != null) {
-      if (gldCloses[i] > gldCloses[i - 1]) etfIn++;
-      else if (gldCloses[i] < gldCloses[i - 1]) etfOut++;
+    if (gldCloses[i] > gldCloses[i - 1]) {
+      etfIn++;
+      latestEtfDir = 'INFLOW';
+    } else if (gldCloses[i] < gldCloses[i - 1]) {
+      etfOut++;
+      latestEtfDir = 'OUTFLOW';
     }
   }
 
@@ -449,10 +455,28 @@ export async function buildSimpleDashboardPayload(selectedEventId = null, forceR
       ? Number(cftcRows[1].m_money_positions_long_all || 0) - Number(cftcRows[1].m_money_positions_short_all || 0)
       : latestNet;
     const wk = latestNet - prevNet;
-    const action = latestNet > 0 && wk >= 0 && etfIn >= etfOut ? 'BUY' : latestNet > 0 ? 'WAIT' : 'SELL';
+    let score = 0;
+    if (latestNet > 0 && wk > 0) score += 1;
+    else if (latestNet < 0 || wk < -3000) score -= 1;
+
+    if (latestEtfDir === 'INFLOW' && etfIn > etfOut) score += 1;
+    else if (latestEtfDir === 'OUTFLOW' || etfOut > etfIn) score -= 1;
+
+    const flowParts = [];
+    if ((dxyData.changePct != null && dxyData.changePct >= 0.15) || (goldData.changePct != null && goldData.changePct <= -0.45)) {
+      score -= 1;
+      if (goldData.changePct != null && goldData.changePct <= -0.45) flowParts.push(`Gold ${goldData.changePct.toFixed(2)}%`);
+      if (dxyData.changePct != null && Math.abs(dxyData.changePct) >= 0.1) flowParts.push(`DXY ${dxyData.changePct >= 0 ? '+' : ''}${dxyData.changePct.toFixed(2)}%`);
+    } else if ((dxyData.changePct != null && dxyData.changePct <= -0.15) || (goldData.changePct != null && goldData.changePct >= 0.45)) {
+      score += 1;
+      if (goldData.changePct != null && goldData.changePct >= 0.45) flowParts.push(`Gold +${goldData.changePct.toFixed(2)}%`);
+    }
+
+    const action = score >= 2 ? 'BUY' : score <= -1 ? 'SELL' : 'WAIT';
+    const flowStr = flowParts.length ? ` • Live flow: ${flowParts.join(', ')}` : '';
     cotInfo = {
       action,
-      note: `Hedge funds hold ${latestNet.toLocaleString()} net BUY contracts (${wk >= 0 ? '+' : ''}${wk.toLocaleString()} w/w); GLD trend ${etfIn} up / ${etfOut} down.`,
+      note: `CFTC Weekly: ${latestNet.toLocaleString()} net BUY (${wk >= 0 ? '+' : ''}${wk.toLocaleString()} w/w) • ETFs: ${etfIn} inflow/${etfOut} outflow${flowStr}`,
     };
   }
 
@@ -542,25 +566,8 @@ export async function buildSimpleDashboardPayload(selectedEventId = null, forceR
     .slice(0, 60)
     .map((a) => ({ ...a, ...classifyHeadline(`${a.headline} ${a.desc}`) }));
 
-  // Build quick-select pills: 1 per currency/hour release cluster + next USD HIGH events
-  const quickHigh = [];
-  const seenClusters = new Set();
-  for (const e of highUpcoming) {
-    const key = `${e.currency}|${e.event_time.slice(0, 13)}`;
-    if (seenClusters.has(key)) continue;
-    seenClusters.add(key);
-    quickHigh.push(e);
-    if (quickHigh.length >= 6) break;
-  }
-  for (const e of highUpcoming.filter((x) => x.currency === 'USD')) {
-    const key = `USD|${e.event_time.slice(0, 13)}`;
-    if (!seenClusters.has(key)) {
-      seenClusters.add(key);
-      quickHigh.push(e);
-      if (quickHigh.length >= 8) break;
-    }
-  }
-  quickHigh.sort((a, b) => a._ms - b._ms);
+  // Return ALL upcoming HIGH-impact events (up to 60)
+  const quickHigh = highUpcoming.slice(0, 60);
 
   const selected = (selectedEventId ? upcomingEvents.find((e) => e.id === Number(selectedEventId)) : null)
     || highUpcoming[0]

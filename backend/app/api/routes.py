@@ -943,27 +943,8 @@ def get_simple_dashboard(
     sources = db.query(DataSourceStatus).order_by(DataSourceStatus.category).all()
     healthy_sources = sum(1 for s in sources if s.status == "HEALTHY")
 
-    # Build quick-select list: 1 primary HIGH event per currency/hour release cluster + next USD HIGH events
-    quick_high = []
-    seen_clusters = set()
-    for e in high_upcoming:
-        cluster_key = ((e.currency or e.country or "USD").upper(), e.event_time.strftime("%Y-%m-%d-%H"))
-        if cluster_key in seen_clusters:
-            continue
-        seen_clusters.add(cluster_key)
-        quick_high.append(e)
-        if len(quick_high) >= 6:
-            break
-    seen_ids = {e.id for e in quick_high}
-    for e in [ev for ev in high_upcoming if (ev.currency or "").upper() == "USD"]:
-        cluster_key = ("USD", e.event_time.strftime("%Y-%m-%d-%H"))
-        if e.id not in seen_ids and cluster_key not in seen_clusters:
-            quick_high.append(e)
-            seen_ids.add(e.id)
-            seen_clusters.add(cluster_key)
-            if len(quick_high) >= 8:
-                break
-    quick_high.sort(key=lambda e: e.event_time)
+    # Return ALL upcoming HIGH-impact events (chronological, up to 60) so none are hidden
+    quick_high = list(high_upcoming[:60])
 
     return {
         "hero_signal": {
@@ -1092,6 +1073,7 @@ def get_simple_dashboard(
                 "country": e.country,
                 "currency": e.currency,
                 "event_time": e.event_time.isoformat(),
+                "impact_level": e.impact_level,
                 "forecast_value": e.forecast_value,
                 "previous_value": e.previous_value,
             }
