@@ -125,6 +125,9 @@ export const App: React.FC = () => {
   const [currencyFilter, setCurrencyFilter] = useState<string>('ALL');
   const [impactFilter, setImpactFilter] = useState<string>('HIGH');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [includeBigBanks, setIncludeBigBanks] = useState<boolean>(
+    () => localStorage.getItem('gold_ai_include_big_banks') !== 'false'
+  );
 
   const [data, setData] = useState<any>(null);
   const [liveQuotes, setLiveQuotes] = useState<any[] | null>(null);
@@ -145,6 +148,10 @@ export const App: React.FC = () => {
   useEffect(() => {
     localStorage.setItem('gold_ai_tz', timezone);
   }, [timezone]);
+
+  useEffect(() => {
+    localStorage.setItem('gold_ai_include_big_banks', String(includeBigBanks));
+  }, [includeBigBanks]);
 
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 1000);
@@ -208,7 +215,62 @@ export const App: React.FC = () => {
   const eventPred = nextEvent?.pre_news_prediction;
   const eventPart = nextEvent?.participants;
   const eventHist = nextEvent?.historical_reaction;
+  const spikeGuide = nextEvent?.spike_trade_guide;
   const buzz = data?.internet_and_platform || {};
+
+  const adjustedPoll = useMemo(() => {
+    if (!eventPart || !eventPred) return null;
+    if (includeBigBanks) {
+      return {
+        buyPct: eventPart.buy_pct,
+        waitPct: eventPart.wait_pct,
+        sellPct: eventPart.sell_pct,
+        verdict: eventPred.verdict,
+        buyVotes: eventPart.buy_votes,
+        sellVotes: eventPart.sell_votes,
+        waitVotes: eventPart.wait_votes,
+      };
+    }
+    const active = (eventPart.pillars || []).filter((p: any) => p.id !== 'big_players');
+    const totalP = Math.max(1, active.length);
+    const buyV = active.filter((p: any) => p.action === 'BUY').length;
+    const sellV = active.filter((p: any) => p.action === 'SELL').length;
+    const waitV = active.filter((p: any) => p.action === 'WAIT').length;
+
+    const mlBull = eventPred.ml_bull_prob ?? 0.5;
+    const mlBear = eventPred.ml_bear_prob ?? 0.5;
+    const mlAct = eventPred.ml_1h_action || 'WAIT';
+    const expBias = eventPred.expectation_gold_bias || 'WAIT';
+
+    const rawBuy = (buyV / totalP) * 0.55 + 0.5 * 0.15 + mlBull * 0.3;
+    const rawSell = (sellV / totalP) * 0.55 + 0.5 * 0.15 + mlBear * 0.3;
+    const rawWait = Math.max(0.1, 1 - rawBuy - rawSell);
+    const norm = rawBuy + rawSell + rawWait;
+    const buyPct = Number(((rawBuy / norm) * 100).toFixed(1));
+    const sellPct = Number(((rawSell / norm) * 100).toFixed(1));
+    const waitPct = Number(Math.max(0, 100 - buyPct - sellPct).toFixed(1));
+
+    let verdict = 'WAIT';
+    if ((expBias === 'BUY' && ((buyV >= sellV && mlAct === 'BUY') || (buyV > sellV && buyPct >= sellPct))) || (buyV >= 2 && sellV === 0)) {
+      verdict = 'BUY';
+    } else if ((expBias === 'SELL' && ((sellV >= buyV && mlAct === 'SELL') || (sellV > buyV && sellPct >= buyPct))) || (sellV >= 2 && buyV === 0)) {
+      verdict = 'SELL';
+    } else if (buyV >= 2 && sellV === 0 && buyPct > sellPct + 5) {
+      verdict = 'BUY';
+    } else if (sellV >= 2 && buyV === 0 && sellPct > buyPct + 5) {
+      verdict = 'SELL';
+    }
+
+    return {
+      buyPct,
+      waitPct,
+      sellPct,
+      verdict,
+      buyVotes: buyV,
+      sellVotes: sellV,
+      waitVotes: waitV,
+    };
+  }, [eventPart, eventPred, includeBigBanks]);
 
   const filteredQueue = useMemo(() => {
     if (queueCcy === 'ALL') return upcomingHighEvents;
@@ -497,7 +559,7 @@ export const App: React.FC = () => {
                             <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">
                               [{nextEvent.country}] {nextEvent.title}
                             </h1>
-                            {eventPred?.verdict && <SignalBadge signal={eventPred.verdict} size="md" />}
+                            {adjustedPoll?.verdict && <SignalBadge signal={adjustedPoll.verdict} size="md" />}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-3 text-xs pt-0.5">
@@ -539,13 +601,17 @@ export const App: React.FC = () => {
                     </section>
 
                     {/* 2-Card Intelligence Breakdown */}
-                    {eventPred && eventPart && (
+                    {eventPred && eventPart && adjustedPoll && (
                       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                         {/* Card 1: AI Prediction For This News */}
                         <Panel
                           title="AI Prediction For This News (Gold XAU/USD)"
-                          subtitle="Applies to Gold direction around release"
-                          rightSlot={<SignalBadge signal={eventPred.verdict} size="md" />}
+                          subtitle={
+                            includeBigBanks
+                              ? 'Includes Big Banks & Funds in score'
+                              : 'Big Banks excluded from score (checked off)'
+                          }
+                          rightSlot={<SignalBadge signal={adjustedPoll.verdict} size="md" />}
                         >
                           <div className="space-y-3 text-xs">
                             <p className="text-[var(--text-secondary)] leading-relaxed">
@@ -587,15 +653,15 @@ export const App: React.FC = () => {
                           </div>
                         </Panel>
 
-                        {/* Card 2: Dynamic Positioning & Big Banks */}
+                        {/* Card 2: Dynamic Positioning & Big Banks Toggle */}
                         <Panel
                           title="Who Is Doing What? (Live Flow & Crowd)"
-                          subtitle="Updates from daily ETF flows, DXY/Yields, CFTC & News"
+                          subtitle="Uncheck Big Banks to calculate score without institutional flow"
                           rightSlot={
                             <div className="flex items-center gap-2.5 font-mono font-bold text-xs">
-                              <span className="text-[var(--color-bull)]">BUY {eventPart.buy_pct}%</span>
-                              <span className="text-[var(--text-secondary)]">WAIT {eventPart.wait_pct}%</span>
-                              <span className="text-[var(--color-bear)]">SELL {eventPart.sell_pct}%</span>
+                              <span className="text-[var(--color-bull)]">BUY {adjustedPoll.buyPct}%</span>
+                              <span className="text-[var(--text-secondary)]">WAIT {adjustedPoll.waitPct}%</span>
+                              <span className="text-[var(--color-bear)]">SELL {adjustedPoll.sellPct}%</span>
                             </div>
                           }
                         >
@@ -603,28 +669,51 @@ export const App: React.FC = () => {
                             <div className="h-3 w-full bg-[var(--bg-elevated)] border border-[var(--border-color)] rounded-full overflow-hidden flex">
                               <div
                                 className="h-full bg-[var(--color-bull)] transition-all"
-                                style={{ width: `${eventPart.buy_pct}%` }}
+                                style={{ width: `${adjustedPoll.buyPct}%` }}
                               />
                               <div className="flex-1" />
                               <div
                                 className="h-full bg-[var(--color-bear)] transition-all"
-                                style={{ width: `${eventPart.sell_pct}%` }}
+                                style={{ width: `${adjustedPoll.sellPct}%` }}
                               />
                             </div>
 
                             <div className="space-y-2">
-                              {(eventPart.pillars || []).map((p: any) => (
-                                <div
-                                  key={p.id}
-                                  className="border border-[var(--border-color)] bg-[var(--bg-elevated)]/60 p-2.5 rounded-lg space-y-1 text-[11px]"
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="font-bold text-[var(--text-primary)]">{p.label}</span>
-                                    <SignalBadge signal={p.action} size="sm" />
+                              {(eventPart.pillars || []).map((p: any) => {
+                                const isBigBanks = p.id === 'big_players';
+                                const isExcluded = isBigBanks && !includeBigBanks;
+                                return (
+                                  <div
+                                    key={p.id}
+                                    className={cn(
+                                      'border border-[var(--border-color)] bg-[var(--bg-elevated)]/60 p-2.5 rounded-lg space-y-1 text-[11px] transition-opacity',
+                                      isExcluded && 'opacity-55'
+                                    )}
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="font-bold text-[var(--text-primary)]">{p.label}</span>
+                                        {isBigBanks && (
+                                          <label className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-[var(--border-color)] bg-[var(--bg-card)] cursor-pointer select-none text-[10px] font-mono">
+                                            <input
+                                              type="checkbox"
+                                              checked={includeBigBanks}
+                                              onChange={(e) => setIncludeBigBanks(e.target.checked)}
+                                              aria-label="Count Big Banks in score"
+                                              className="accent-[var(--accent)] w-3.5 h-3.5 cursor-pointer"
+                                            />
+                                            <span className={includeBigBanks ? 'text-[var(--accent)] font-bold' : 'text-[var(--text-secondary)]'}>
+                                              {includeBigBanks ? 'Counted in Score' : 'Excluded'}
+                                            </span>
+                                          </label>
+                                        )}
+                                      </div>
+                                      <SignalBadge signal={p.action} size="sm" />
+                                    </div>
+                                    <div className="text-[var(--text-secondary)] leading-snug">{p.note}</div>
                                   </div>
-                                  <div className="text-[var(--text-secondary)] leading-snug">{p.note}</div>
-                                </div>
-                              ))}
+                                );
+                              })}
                             </div>
 
                             {eventPart.squeeze_warning && (
@@ -636,6 +725,55 @@ export const App: React.FC = () => {
                           </div>
                         </Panel>
                       </div>
+                    )}
+
+                    {/* NEWS SPIKE PROFIT EXECUTION PLAN */}
+                    {spikeGuide && (
+                      <Panel
+                        title="News Spike Profit Plan (How to Catch the Sudden Move)"
+                        subtitle="Step-by-step confirmation plan for trading high-volatility spikes without getting stopped out"
+                        rightSlot={
+                          <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                            {spikeGuide.expected_spike_usd != null && (
+                              <span className="px-2 py-0.5 rounded bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-[var(--accent)] font-bold">
+                                Expected Spike: ±${spikeGuide.expected_spike_usd}
+                              </span>
+                            )}
+                            <span className="px-2 py-0.5 rounded bg-[var(--color-bear)]/15 border border-[var(--color-bear)]/35 text-[var(--color-bear)] font-bold">
+                              SL: -${spikeGuide.stop_buffer_usd}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-[var(--color-bull)]/15 border border-[var(--color-bull)]/35 text-[var(--color-bull)] font-bold">
+                              Target (1:2): +${spikeGuide.target_usd}
+                            </span>
+                          </div>
+                        }
+                      >
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                          <div className="border border-[var(--border-color)] bg-[var(--bg-elevated)]/60 p-3 rounded-lg space-y-1">
+                            <div className="text-[11px] font-mono font-bold text-[var(--accent)]">
+                              STEP 1 • BEFORE NEWS
+                            </div>
+                            <p className="text-[var(--text-secondary)] leading-snug">{spikeGuide.step_1}</p>
+                            {(spikeGuide.pdh || spikeGuide.pdl) && (
+                              <div className="text-[10px] font-mono text-[var(--text-primary)] pt-1">
+                                Key Levels: PDH ${spikeGuide.pdh ?? '—'} • PDL ${spikeGuide.pdl ?? '—'}
+                              </div>
+                            )}
+                          </div>
+                          <div className="border border-[var(--border-color)] bg-[var(--bg-elevated)]/60 p-3 rounded-lg space-y-1">
+                            <div className="text-[11px] font-mono font-bold text-[var(--color-bull)]">
+                              STEP 2 • CATCH THE SPIKE
+                            </div>
+                            <p className="text-[var(--text-secondary)] leading-snug">{spikeGuide.step_2}</p>
+                          </div>
+                          <div className="border border-[var(--border-color)] bg-[var(--bg-elevated)]/60 p-3 rounded-lg space-y-1">
+                            <div className="text-[11px] font-mono font-bold text-[var(--color-warn)]">
+                              STEP 3 • LOCK PROFIT
+                            </div>
+                            <p className="text-[var(--text-secondary)] leading-snug">{spikeGuide.step_3}</p>
+                          </div>
+                        </div>
+                      </Panel>
                     )}
 
                     {/* Related Live Headlines Bar */}

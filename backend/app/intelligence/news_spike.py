@@ -467,6 +467,17 @@ def build_event_intelligence(db: Session, ev: Optional[EconomicEvent]) -> Option
         f"Participant split: {buy_v} BUY, {wait_v} WAIT, {sell_v} SELL ({buy_pct}% BUY / {wait_pct}% WAIT / {sell_pct}% SELL)."
     )
 
+    tech_snap = (
+        db.query(TechnicalIndicator)
+        .filter(TechnicalIndicator.symbol == "XAUUSD")
+        .order_by(desc(TechnicalIndicator.calculated_at))
+        .first()
+    )
+    atr_1h = round(float(tech_snap.atr_14), 2) if (tech_snap and tech_snap.atr_14) else None
+    sl_buf = round(max(8.0, min(25.0, (atr_1h or 14.0) * 0.85)), 1)
+    tp_tgt = round(sl_buf * 2.0, 1)
+    expected_spike = hist_avg_move or (round(atr_1h * 1.4, 1) if atr_1h else None)
+
     return {
         "id": ev.id,
         "title": ev.title,
@@ -485,9 +496,22 @@ def build_event_intelligence(db: Session, ev: Optional[EconomicEvent]) -> Option
             "expectation_summary": exp_summary,
             "verdict_summary": verdict_reason,
             "ml_1h_action": ml_action,
+            "ml_bull_prob": round(float(ml_bull_r), 4),
+            "ml_bear_prob": round(float(ml_bear_r), 4),
             "buy_rule": triggers["spike_up_rule"],
             "sell_rule": triggers["spike_down_rule"],
             "whipsaw_rule": "At release minute, spreads widen & price whipsaws both ways. Wait 5–15 minutes for one candle to close before entering.",
+        },
+        "spike_trade_guide": {
+            "atr_1h_usd": atr_1h,
+            "expected_spike_usd": expected_spike,
+            "stop_buffer_usd": sl_buf,
+            "target_usd": tp_tgt,
+            "pdh": round(float(tech_snap.pdh), 2) if (tech_snap and tech_snap.pdh) else None,
+            "pdl": round(float(tech_snap.pdl), 2) if (tech_snap and tech_snap.pdl) else None,
+            "step_1": "Before release: mark the last 15m candle High & Low (do NOT enter blindly right at :00 second).",
+            "step_2": "Wait 3–5 minutes for the initial spread jump & fake wick to finish, then enter ONLY on a clean 5m candle close breaking High (if Actual favors Gold) or Low (if Actual hurts Gold).",
+            "step_3": f"Risk management: use ~${sl_buf:.1f} Stop Loss behind the spike wick and target ~${tp_tgt:.1f} (1:2 R:R); move SL to breakeven once +${sl_buf:.1f} in profit.",
         },
         "participants": {
             "buy_pct": buy_pct,

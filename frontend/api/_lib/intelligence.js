@@ -325,6 +325,14 @@ function buildEventIntel(ev, pastHighEvents, bars1h, cot, etf, newsRows, ml1h) {
     ? Number((histRows.reduce((s, r) => s + Math.abs(r.gold_move_usd), 0) / histRows.length).toFixed(2))
     : null;
 
+  const recentBars = bars1h.slice(-15);
+  const atr1h = recentBars.length > 1
+    ? Number((recentBars.reduce((s, b) => s + Math.max(0, (b.high ?? b.close) - (b.low ?? b.close)), 0) / recentBars.length).toFixed(2))
+    : null;
+  const slBuf = Number(Math.max(8, Math.min(25, (atr1h || 14) * 0.85)).toFixed(1));
+  const tpTgt = Number((slBuf * 2).toFixed(1));
+  const expectedSpike = histAvg || (atr1h ? Number((atr1h * 1.4).toFixed(1)) : null);
+
   const rules = buildTriggerRules(ev);
   return {
     ...ev,
@@ -334,7 +342,20 @@ function buildEventIntel(ev, pastHighEvents, bars1h, cot, etf, newsRows, ml1h) {
       expectation_gold_bias: expBias,
       expectation_summary: expSummary,
       ml_1h_action: ml1h.action,
+      ml_bull_prob: Number(ml1h.bullProb.toFixed(4)),
+      ml_bear_prob: Number(ml1h.bearProb.toFixed(4)),
       ...rules,
+    },
+    spike_trade_guide: {
+      atr_1h_usd: atr1h,
+      expected_spike_usd: expectedSpike,
+      stop_buffer_usd: slBuf,
+      target_usd: tpTgt,
+      pdh: null,
+      pdl: null,
+      step_1: 'Before release: mark the last 15m candle High & Low (do NOT enter blindly right at :00 second).',
+      step_2: 'Wait 3–5 minutes for the initial spread jump & fake wick to finish, then enter ONLY on a clean 5m candle close breaking High (if Actual favors Gold) or Low (if Actual hurts Gold).',
+      step_3: `Risk management: use ~$${slBuf.toFixed(1)} Stop Loss behind the spike wick and target ~$${tpTgt.toFixed(1)} (1:2 R:R); move SL to breakeven once +$${slBuf.toFixed(1)} in profit.`,
     },
     participants: {
       buy_pct: buyPct,
